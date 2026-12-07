@@ -15,6 +15,7 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -25,6 +26,7 @@ import java.io.IOException;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -39,6 +41,8 @@ public class AdminSmpManager implements Listener {
     private final File locationsFile;
     private FileConfiguration locationsConfig;
     private final Map<UUID, UUID> tpaRequests = new HashMap<>();
+    private final Map<UUID, Location> lastLocations = new HashMap<>();
+    private final Set<UUID> mutedPlayers = new HashSet<>();
 
     public AdminSmpManager(SimpleShop plugin, EconomyManager economy, RankClanManager rankClanManager) {
         this.plugin = plugin;
@@ -78,16 +82,31 @@ public class AdminSmpManager implements Listener {
         return false;
     }
 
-    public boolean hasAdminFeaturePermission(Player player, String featureKey) {
-        if (isOwner(player)) return true;
-        return player.isOp() && plugin.getConfig().getBoolean("admin-panel.permessi-op." + featureKey, false);
+    public boolean isOpOrAdminRank(Player player) {
+        if (player.isOp()) return true;
+        String rId = rankClanManager.getPlayerRank(player.getUniqueId()).getId();
+        return rId.equalsIgnoreCase("admin") || rId.equalsIgnoreCase("owner");
     }
 
-    // ==================== ADMIN GUI ====================
+    public boolean hasAdminFeaturePermission(Player player, String featureKey) {
+        if (isOwner(player)) return true;
+        return isOpOrAdminRank(player) && plugin.getConfig().getBoolean("admin-panel.permessi-op." + featureKey, false);
+    }
+
+    public boolean isMuted(UUID uuid) {
+        return mutedPlayers.contains(uuid);
+    }
+
+    public void setMuted(UUID uuid, boolean muted) {
+        if (muted) mutedPlayers.add(uuid);
+        else mutedPlayers.remove(uuid);
+    }
+
+    // ==================== ADMIN & OPPERMS GUI ====================
 
     public void openAdminMain(Player player) {
-        if (!player.isOp() && !isOwner(player)) {
-            player.sendMessage(color("&cSolo gli operatori (OP) possono aprire il Pannello Admin."));
+        if (!isOpOrAdminRank(player) && !isOwner(player)) {
+            player.sendMessage(color("&cSolo gli OP o gli Admin possono aprire il Pannello Admin."));
             return;
         }
 
@@ -100,7 +119,7 @@ public class AdminSmpManager implements Listener {
         boolean canReload = hasAdminFeaturePermission(player, "ricarica-plugin");
 
         gui.setItem(10, makeIcon(Material.PLAYER_HEAD, color("&e&lGestione Giocatori"), Arrays.asList(
-                color("&7Cura, teletrasporta, dai soldi o banna giocatori"),
+                color("&7Cura, teletrasporta, dai soldi o espelli giocatori"),
                 "",
                 canPlayers ? color("&aAbilitato - Click per aprire") : color("&cDisabilitato dall'Owner")
         )));
@@ -118,11 +137,11 @@ public class AdminSmpManager implements Listener {
         )));
 
         if (isOwner(player)) {
-            gui.setItem(16, makeIcon(Material.NETHER_STAR, color("&4&lControlli Owner (Permessi OP)"), Arrays.asList(
-                    color("&7Scegli cosa possono fare gli altri OP"),
-                    color("&7all'interno di questo Pannello Admin."),
+            gui.setItem(16, makeIcon(Material.NETHER_STAR, color("&4&lPermessi OP & Admin (/opperms)"), Arrays.asList(
+                    color("&7Decidi cosa possono fare gli OP"),
+                    color("&7e gli Admin su tutto il server."),
                     "",
-                    color("&eSolo tu (Owner) puoi aprire questo menu")
+                    color("&eSolo gli Owner possono aprire questo menu")
             )));
         }
 
@@ -168,27 +187,40 @@ public class AdminSmpManager implements Listener {
         admin.openInventory(gui);
     }
 
-    private void openOwnerPermissionsGui(Player owner) {
-        Inventory gui = Bukkit.createInventory(new GuiHolder(GuiHolder.Type.ADMIN_OWNER_PERMS, 0, null), 27, color("&4&lOwner - Permessi OP"));
+    public void openOwnerPermissionsGui(Player owner) {
+        if (!isOwner(owner)) {
+            owner.sendMessage(color("&cSolo gli Owner configurati in config.yml possono usare /opperms."));
+            return;
+        }
+
+        Inventory gui = Bukkit.createInventory(new GuiHolder(GuiHolder.Type.ADMIN_OWNER_PERMS, 0, null), 45,
+                color("&4&lOwner - Permessi OP & Admin"));
         ItemStack filler = makeIcon(Material.BLACK_STAINED_GLASS_PANE, " ", Collections.<String>emptyList());
-        for (int i = 0; i < 27; i++) gui.setItem(i, filler);
+        for (int i = 0; i < 45; i++) gui.setItem(i, filler);
 
-        addToggleIcon(gui, 11, "gestisci-giocatori", "Gestione Giocatori (Cura, TP, Soldi, Kick)");
-        addToggleIcon(gui, 13, "gestisci-mondo", "Gestione Mondo (Giorno & Meteo)");
-        addToggleIcon(gui, 15, "ricarica-plugin", "Ricarica Plugin (/shopreload)");
-        gui.setItem(22, makeIcon(Material.BARRIER, color("&c&lIndietro"), Collections.<String>emptyList()));
+        addToggleIcon(gui, 10, "gestisci-giocatori", "Gestione Giocatori (/admin)");
+        addToggleIcon(gui, 11, "gestisci-mondo", "Mondo & Meteo (/day, /sun, /admin)");
+        addToggleIcon(gui, 12, "ricarica-plugin", "Ricarica Plugin (/shopreload)");
+        addToggleIcon(gui, 13, "gestisci-economia", "Economia Server (/eco)");
+        addToggleIcon(gui, 14, "gestisci-ranghi", "Ranghi & Prefissi (/setrank, /createrank)");
+        addToggleIcon(gui, 19, "gestisci-spawn-warp", "Spawn & Warp (/setspawn, /setwarp)");
+        addToggleIcon(gui, 20, "gestisci-shop-prezzi", "Prezzi & Sconti Shop (/shopconfig)");
+        addToggleIcon(gui, 21, "annunci-globali", "Annunci Globali (/broadcast)");
+        addToggleIcon(gui, 22, "modalita-gioco", "Gamemode & Volo (/gm, /fly)");
+        addToggleIcon(gui, 23, "moderazione", "Moderazione (/invsee, /mute, /heal, /feed)");
 
+        gui.setItem(40, makeIcon(Material.BARRIER, color("&c&lChiudi / Pannello Admin"), Collections.<String>emptyList()));
         owner.openInventory(gui);
     }
 
     private void addToggleIcon(Inventory gui, int slot, String key, String label) {
         boolean enabled = plugin.getConfig().getBoolean("admin-panel.permessi-op." + key, false);
         Material mat = enabled ? Material.LIME_DYE : Material.GRAY_DYE;
-        String status = enabled ? "&aATTIVO per gli OP" : "&cBLOCCATO per gli OP";
+        String status = enabled ? "&aATTIVO per OP e Admin" : "&cBLOCCATO per OP e Admin";
         gui.setItem(slot, makeIcon(mat, color("&e&l" + label), Arrays.asList(
                 color("&7Stato attuale: " + status),
                 "",
-                color("&fClick per attivare/disattivare")
+                color("&fClick per attivare / disattivare")
         )));
     }
 
@@ -210,13 +242,13 @@ public class AdminSmpManager implements Listener {
         if (type == GuiHolder.Type.ADMIN_MAIN) {
             if (slot == 10) {
                 if (!hasAdminFeaturePermission(player, "gestisci-giocatori")) {
-                    player.sendMessage(color("&cL'Owner ha disabilitato questa funzione per gli OP."));
+                    player.sendMessage(color("&cL'Owner ha disabilitato questa funzione per OP/Admin."));
                     return;
                 }
                 openAdminPlayersList(player);
             } else if (slot == 12) {
                 if (!hasAdminFeaturePermission(player, "gestisci-mondo")) {
-                    player.sendMessage(color("&cL'Owner ha disabilitato questa funzione per gli OP."));
+                    player.sendMessage(color("&cL'Owner ha disabilitato questa funzione per OP/Admin."));
                     return;
                 }
                 World world = player.getWorld();
@@ -227,7 +259,7 @@ public class AdminSmpManager implements Listener {
                 player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 1f, 1.2f);
             } else if (slot == 14) {
                 if (!hasAdminFeaturePermission(player, "ricarica-plugin")) {
-                    player.sendMessage(color("&cL'Owner ha disabilitato questa funzione per gli OP."));
+                    player.sendMessage(color("&cL'Owner ha disabilitato questa funzione per OP/Admin."));
                     return;
                 }
                 player.performCommand("shopreload");
@@ -263,6 +295,10 @@ public class AdminSmpManager implements Listener {
                 player.teleport(target.getLocation());
                 player.sendMessage(color("&aTeletrasportato da &e" + target.getName() + "&a."));
             } else if (slot == 14) {
+                if (!hasAdminFeaturePermission(player, "gestisci-economia")) {
+                    player.sendMessage(color("&cL'Owner non ti ha abilitato a dare soldi."));
+                    return;
+                }
                 economy.addBalance(target.getUniqueId(), 1000.0);
                 rankClanManager.updateAllPlayersVisuals();
                 player.sendMessage(color("&aHai dato 1000$ a &e" + target.getName() + "&a."));
@@ -272,14 +308,21 @@ public class AdminSmpManager implements Listener {
             }
         } else if (type == GuiHolder.Type.ADMIN_OWNER_PERMS) {
             if (!isOwner(player)) return;
-            if (slot == 22) {
+            if (slot == 40) {
                 openAdminMain(player);
                 return;
             }
             String key = null;
-            if (slot == 11) key = "gestisci-giocatori";
-            else if (slot == 13) key = "gestisci-mondo";
-            else if (slot == 15) key = "ricarica-plugin";
+            if (slot == 10) key = "gestisci-giocatori";
+            else if (slot == 11) key = "gestisci-mondo";
+            else if (slot == 12) key = "ricarica-plugin";
+            else if (slot == 13) key = "gestisci-economia";
+            else if (slot == 14) key = "gestisci-ranghi";
+            else if (slot == 19) key = "gestisci-spawn-warp";
+            else if (slot == 20) key = "gestisci-shop-prezzi";
+            else if (slot == 21) key = "annunci-globali";
+            else if (slot == 22) key = "modalita-gioco";
+            else if (slot == 23) key = "moderazione";
 
             if (key != null) {
                 boolean current = plugin.getConfig().getBoolean("admin-panel.permessi-op." + key, false);
@@ -291,12 +334,13 @@ public class AdminSmpManager implements Listener {
         }
     }
 
-    // ==================== STATS (/stats) ====================
+    // ==================== STATS & /BACK TRACKING ====================
 
     @EventHandler
     public void onPlayerDeath(PlayerDeathEvent event) {
         Player victim = event.getEntity();
         UUID vUuid = victim.getUniqueId();
+        lastLocations.put(vUuid, victim.getLocation());
         rankClanManager.getPlayersConfig().set("players." + vUuid + ".deaths", getDeaths(vUuid) + 1);
 
         Player killer = victim.getKiller();
@@ -305,6 +349,17 @@ public class AdminSmpManager implements Listener {
             rankClanManager.getPlayersConfig().set("players." + kUuid + ".kills", getKills(kUuid) + 1);
         }
         rankClanManager.savePlayersConfig();
+    }
+
+    @EventHandler
+    public void onPlayerTeleport(PlayerTeleportEvent event) {
+        if (event.getFrom() != null) {
+            lastLocations.put(event.getPlayer().getUniqueId(), event.getFrom());
+        }
+    }
+
+    public Location getLastLocation(UUID uuid) {
+        return lastLocations.get(uuid);
     }
 
     @EventHandler
@@ -326,7 +381,7 @@ public class AdminSmpManager implements Listener {
         return rankClanManager.getPlayersConfig().getInt("players." + uuid + ".blocks-broken", 0);
     }
 
-    // ==================== SPAWN, HOMES & TPA ====================
+    // ==================== SPAWN, WARPS, HOMES & TPA ====================
 
     public void setSpawn(Location loc) {
         locationsConfig.set("spawn", loc);
@@ -335,6 +390,28 @@ public class AdminSmpManager implements Listener {
 
     public Location getSpawn() {
         return locationsConfig.getLocation("spawn");
+    }
+
+    public void setWarp(String warpName, Location loc) {
+        locationsConfig.set("warps." + warpName.toLowerCase(), loc);
+        save();
+    }
+
+    public Location getWarp(String warpName) {
+        return locationsConfig.getLocation("warps." + warpName.toLowerCase());
+    }
+
+    public boolean deleteWarp(String warpName) {
+        String path = "warps." + warpName.toLowerCase();
+        if (!locationsConfig.contains(path)) return false;
+        locationsConfig.set(path, null);
+        save();
+        return true;
+    }
+
+    public Set<String> getWarpNames() {
+        ConfigurationSection sec = locationsConfig.getConfigurationSection("warps");
+        return sec != null ? sec.getKeys(false) : Collections.<String>emptySet();
     }
 
     public void setHome(UUID uuid, String homeName, Location loc) {
