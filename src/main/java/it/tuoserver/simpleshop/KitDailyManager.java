@@ -7,7 +7,6 @@ import org.bukkit.Sound;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
-import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -21,54 +20,57 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 public class KitDailyManager implements Listener {
 
     public static class KitInfo {
-        final String id;
-        final String displayName;
-        final String requiredRank;
-        final Material icon;
-        final int slot;
-        final List<String> itemSpecs;
+        public final String id;
+        public final String displayName;
+        public final Material icon;
+        public final int minPriority;
+        public final List<String> allowedRanks;
+        public final int cooldownHours;
+        public final double money;
+        public final List<String> items;
 
-        KitInfo(String id, String displayName, String requiredRank, Material icon, int slot, List<String> itemSpecs) {
+        public KitInfo(String id, String displayName, Material icon, int minPriority,
+                       List<String> allowedRanks, int cooldownHours, double money, List<String> items) {
             this.id = id;
             this.displayName = displayName;
-            this.requiredRank = requiredRank;
             this.icon = icon;
-            this.slot = slot;
-            this.itemSpecs = itemSpecs;
+            this.minPriority = minPriority;
+            this.allowedRanks = allowedRanks;
+            this.cooldownHours = cooldownHours;
+            this.money = money;
+            this.items = items;
         }
     }
 
-    private static final long DAY_MILLIS = 24L * 60L * 60L * 1000L;
-
     private final SimpleShop plugin;
     private final EconomyManager economy;
-    private final RankClanManager rankClanManager;
+    private final RankClanManager rankClan;
+
     private final File kitsFile;
     private FileConfiguration kitsConfig;
     private final Map<String, KitInfo> kits = new LinkedHashMap<>();
 
-    public KitDailyManager(SimpleShop plugin, EconomyManager economy, RankClanManager rankClanManager) {
+    public KitDailyManager(SimpleShop plugin, EconomyManager economy, RankClanManager rankClan) {
         this.plugin = plugin;
         this.economy = economy;
-        this.rankClanManager = rankClanManager;
+        this.rankClan = rankClan;
         this.kitsFile = new File(plugin.getDataFolder(), "kits.yml");
         reload();
     }
 
     public void reload() {
         if (!kitsFile.exists()) {
-            createDefaultKits();
+            generateDefaultKits();
         }
         this.kitsConfig = YamlConfiguration.loadConfiguration(kitsFile);
         kits.clear();
@@ -77,17 +79,21 @@ public class KitDailyManager implements Listener {
         if (sec == null) return;
 
         for (String key : sec.getKeys(false)) {
-            String name = sec.getString(key + ".nome", "&eKit " + key);
-            String reqRank = sec.getString(key + ".rango-richiesto", "starter").toLowerCase();
-            Material icon = Material.matchMaterial(sec.getString(key + ".icona", "CHEST"));
-            if (icon == null) icon = Material.CHEST;
-            int slot = sec.getInt(key + ".slot", 10);
-            List<String> items = sec.getStringList(key + ".oggetti");
-            kits.put(key.toLowerCase(), new KitInfo(key.toLowerCase(), name, reqRank, icon, slot, items));
+            ConfigurationSection k = sec.getConfigurationSection(key);
+            if (k == null) continue;
+            String name = k.getString("nome", "&eKit " + key);
+            Material icon = resolveMaterial(k.getString("icona", "CHEST"), Material.CHEST);
+            int minPrio = k.getInt("priorita-minima", 1);
+            List<String> allowed = k.getStringList("ranghi");
+            int cd = k.getInt("cooldown-ore", 24);
+            double money = k.getDouble("soldi", 0.0);
+            List<String> items = k.getStringList("oggetti");
+
+            kits.put(key.toLowerCase(), new KitInfo(key.toLowerCase(), name, icon, minPrio, allowed, cd, money, items));
         }
     }
 
-    private void createDefaultKits() {
+    private void generateDefaultKits() {
         try {
             kitsFile.getParentFile().mkdirs();
             kitsFile.createNewFile();
@@ -95,206 +101,188 @@ public class KitDailyManager implements Listener {
 
         YamlConfiguration cfg = new YamlConfiguration();
 
-        cfg.set("kits.starter.nome", "&7&lKit Starter");
-        cfg.set("kits.starter.rango-richiesto", "starter");
-        cfg.set("kits.starter.icona", "STONE_SWORD");
-        cfg.set("kits.starter.slot", 11);
-        cfg.set("kits.starter.oggetti", Arrays.asList(
-                "STONE_SWORD:1", "STONE_PICKAXE:1", "STONE_AXE:1",
-                "LEATHER_CHESTPLATE:1", "BREAD:16", "TORCH:16"
-        ));
+        // Starter (Rank 1+)
+        addDefaultKit(cfg, "starter", "&7&lKit Starter", "LEATHER_CHESTPLATE", 1, Collections.singletonList("starter"), 12, 50.0,
+                Arrays.asList("STONE_SWORD:1", "STONE_PICKAXE:1", "STONE_AXE:1", "BREAD:16", "TORCH:32"));
 
-        cfg.set("kits.vip.nome", "&a&lKit VIP");
-        cfg.set("kits.vip.rango-richiesto", "vip");
-        cfg.set("kits.vip.icona", "IRON_SWORD");
-        cfg.set("kits.vip.slot", 12);
-        cfg.set("kits.vip.oggetti", Arrays.asList(
-                "IRON_SWORD:1:DAMAGE_ALL:1", "IRON_PICKAXE:1:DIG_SPEED:1",
-                "IRON_HELMET:1", "IRON_CHESTPLATE:1", "IRON_LEGGINGS:1", "IRON_BOOTS:1",
-                "COOKED_BEEF:32", "GOLDEN_APPLE:2"
-        ));
+        // Member (Rank 2+)
+        addDefaultKit(cfg, "membro", "&a&lKit Membro", "CHAINMAIL_CHESTPLATE", 2, Collections.singletonList("member"), 24, 100.0,
+                Arrays.asList("CHAINMAIL_HELMET:1", "CHAINMAIL_CHESTPLATE:1", "CHAINMAIL_LEGGINGS:1", "CHAINMAIL_BOOTS:1", "IRON_SWORD:1", "IRON_PICKAXE:1", "COOKED_BEEF:16"));
 
-        cfg.set("kits.mvp.nome", "&b&lKit MVP");
-        cfg.set("kits.mvp.rango-richiesto", "mvp");
-        cfg.set("kits.mvp.icona", "DIAMOND_SWORD");
-        cfg.set("kits.mvp.slot", 14);
-        cfg.set("kits.mvp.oggetti", Arrays.asList(
-                "DIAMOND_SWORD:1:DAMAGE_ALL:2", "DIAMOND_PICKAXE:1:DIG_SPEED:2",
-                "DIAMOND_HELMET:1:PROTECTION_ENVIRONMENTAL:1", "DIAMOND_CHESTPLATE:1:PROTECTION_ENVIRONMENTAL:1",
-                "DIAMOND_LEGGINGS:1:PROTECTION_ENVIRONMENTAL:1", "DIAMOND_BOOTS:1:PROTECTION_ENVIRONMENTAL:1",
-                "GOLDEN_APPLE:5", "ENDER_PEARL:4"
-        ));
+        // Knight (Rank 3+) - 2 Kits
+        addDefaultKit(cfg, "cavaliere", "&3&lKit Cavaliere", "IRON_CHESTPLATE", 3, Collections.singletonList("knight"), 24, 200.0,
+                Arrays.asList("IRON_HELMET:1", "IRON_CHESTPLATE:1", "IRON_LEGGINGS:1", "IRON_BOOTS:1", "IRON_SWORD:1", "SHIELD:1", "GOLDEN_APPLE:2"));
+        addDefaultKit(cfg, "minatore", "&3&lKit Minatore &7(Cavaliere+)", "IRON_PICKAXE", 3, Collections.singletonList("knight"), 24, 150.0,
+                Arrays.asList("IRON_PICKAXE:2", "IRON_SHOVEL:1", "TORCH:64", "LADDER:32", "COOKED_BEEF:16"));
 
-        cfg.set("kits.elite.nome", "&6&lKit ELITE");
-        cfg.set("kits.elite.rango-richiesto", "elite");
-        cfg.set("kits.elite.icona", "NETHERITE_SWORD");
-        cfg.set("kits.elite.slot", 15);
-        cfg.set("kits.elite.oggetti", Arrays.asList(
-                "NETHERITE_SWORD:1:DAMAGE_ALL:3", "NETHERITE_PICKAXE:1:DIG_SPEED:3",
-                "NETHERITE_HELMET:1:PROTECTION_ENVIRONMENTAL:2", "NETHERITE_CHESTPLATE:1:PROTECTION_ENVIRONMENTAL:2",
-                "NETHERITE_LEGGINGS:1:PROTECTION_ENVIRONMENTAL:2", "NETHERITE_BOOTS:1:PROTECTION_ENVIRONMENTAL:2",
-                "GOLDEN_APPLE:12", "TOTEM_OF_UNDYING:1"
-        ));
+        // VIP (Rank 4+) - 2 Kits
+        addDefaultKit(cfg, "vip", "&e&lKit VIP", "DIAMOND_SWORD", 4, Collections.singletonList("vip"), 24, 400.0,
+                Arrays.asList("DIAMOND_SWORD:1", "DIAMOND_AXE:1", "IRON_CHESTPLATE:1", "IRON_LEGGINGS:1", "GOLDEN_APPLE:4", "EXPERIENCE_BOTTLE:16"));
+        addDefaultKit(cfg, "costruttore", "&e&lKit Costruttore &7(VIP+)", "QUARTZ_BLOCK", 4, Collections.singletonList("vip"), 24, 250.0,
+                Arrays.asList("QUARTZ_BLOCK:64", "OAK_LOG:64", "GLASS:64", "STONE_BRICKS:64", "SCAFFOLDING:32", "IRON_AXE:1"));
 
-        try { cfg.save(kitsFile); } catch (IOException ignored) {}
+        // MVP (Rank 5+) - 3 Kits
+        addDefaultKit(cfg, "mvp", "&b&lKit MVP", "DIAMOND_CHESTPLATE", 5, Collections.singletonList("mvp"), 24, 750.0,
+                Arrays.asList("DIAMOND_HELMET:1", "DIAMOND_CHESTPLATE:1", "DIAMOND_LEGGINGS:1", "DIAMOND_BOOTS:1", "DIAMOND_PICKAXE:1", "GOLDEN_APPLE:6"));
+        addDefaultKit(cfg, "pvp", "&b&lKit Combattente &7(MVP+)", "CROSSBOW", 5, Collections.singletonList("mvp"), 24, 500.0,
+                Arrays.asList("DIAMOND_SWORD:1", "CROSSBOW:1", "SPECTRAL_ARROW:32", "ENDER_PEARL:8", "SHIELD:1", "GOLDEN_APPLE:4"));
+        addDefaultKit(cfg, "avventuriero", "&b&lKit Esploratore &7(MVP+)", "COMPASS", 5, Collections.singletonList("mvp"), 24, 500.0,
+                Arrays.asList("COMPASS:1", "MAP:1", "SADDLE:1", "DIAMOND_HORSE_ARMOR:1", "ENDER_PEARL:8", "FIREWORK_ROCKET:32"));
+
+        // Elite (Rank 6+) - 2 Kits
+        addDefaultKit(cfg, "elite", "&d&lKit Elite", "TRIDENT", 6, Collections.singletonList("elite"), 24, 1200.0,
+                Arrays.asList("DIAMOND_HELMET:1", "DIAMOND_CHESTPLATE:1", "DIAMOND_LEGGINGS:1", "DIAMOND_BOOTS:1", "TRIDENT:1", "HEART_OF_THE_SEA:1", "EXPERIENCE_BOTTLE:32"));
+        addDefaultKit(cfg, "pozioni", "&d&lKit Alchimista &7(Elite+)", "BREWING_STAND", 6, Collections.singletonList("elite"), 24, 600.0,
+                Arrays.asList("BREWING_STAND:1", "BLAZE_POWDER:16", "NETHER_WART:32", "GOLDEN_CARROT:32", "GLASS_BOTTLE:32", "GLOWSTONE_DUST:16"));
+
+        // Legend (Rank 7+) - 2 Kits
+        addDefaultKit(cfg, "leggenda", "&6&lKit Leggenda", "NETHERITE_SWORD", 7, Collections.singletonList("legend"), 24, 2500.0,
+                Arrays.asList("NETHERITE_HELMET:1", "NETHERITE_CHESTPLATE:1", "NETHERITE_SWORD:1", "NETHERITE_AXE:1", "TOTEM_OF_UNDYING:1", "ENCHANTED_GOLDEN_APPLE:1"));
+        addDefaultKit(cfg, "reale", "&6&lKit Cavalcature Reali &7(Leggenda+)", "DIAMOND_HORSE_ARMOR", 7, Collections.singletonList("legend"), 24, 1500.0,
+                Arrays.asList("DIAMOND_HORSE_ARMOR:1", "SADDLE:2", "NETHERITE_INGOT:2", "DIAMOND:8", "GOLDEN_APPLE:8"));
+
+        // Staff (Rank 9+)
+        addDefaultKit(cfg, "staff", "&4&lKit Staff", "NETHERITE_AXE", 9, Arrays.asList("admin", "owner"), 12, 5000.0,
+                Arrays.asList("NETHERITE_HELMET:1", "NETHERITE_CHESTPLATE:1", "NETHERITE_LEGGINGS:1", "NETHERITE_BOOTS:1", "NETHERITE_AXE:1", "TOTEM_OF_UNDYING:2"));
+
+        try {
+            cfg.save(kitsFile);
+        } catch (IOException ignored) {}
+    }
+
+    private void addDefaultKit(FileConfiguration cfg, String id, String name, String icon, int minPrio,
+                               List<String> ranks, int cdHours, double money, List<String> items) {
+        String p = "kits." + id;
+        cfg.set(p + ".nome", name);
+        cfg.set(p + ".icona", icon);
+        cfg.set(p + ".priorita-minima", minPrio);
+        cfg.set(p + ".ranghi", ranks);
+        cfg.set(p + ".cooldown-ore", cdHours);
+        cfg.set(p + ".soldi", money);
+        cfg.set(p + ".oggetti", items);
     }
 
     public Set<String> getKitIds() {
         return kits.keySet();
     }
 
-    public void openKitGui(Player player) {
-        Inventory gui = Bukkit.createInventory(new GuiHolder(GuiHolder.Type.KITS, 0, null), 27, color("&8&lKit Giornalieri per Rango"));
-        ItemStack filler = makeIcon(Material.BLACK_STAINED_GLASS_PANE, " ", Collections.<String>emptyList());
-        for (int i = 0; i < 27; i++) gui.setItem(i, filler);
-
-        RankClanManager.RankInfo playerRank = rankClanManager.getPlayerRank(player.getUniqueId());
-
-        for (KitInfo kit : kits.values()) {
-            RankClanManager.RankInfo reqRank = rankClanManager.getRank(kit.requiredRank);
-            int reqPriority = reqRank != null ? reqRank.getPriority() : 1;
-            boolean hasRank = playerRank.getPriority() >= reqPriority;
-
-            long remaining = getRemainingCooldown("players." + player.getUniqueId() + ".kit-cd." + kit.id);
-            List<String> lore = new ArrayList<>();
-            lore.add(color("&7Rango richiesto: " + (reqRank != null ? reqRank.getPrefix() : kit.requiredRank)));
-            lore.add("");
-            if (!hasRank) {
-                lore.add(color("&cNon hai un rango abbastanza alto!"));
-            } else if (remaining > 0) {
-                lore.add(color("&eIn ricarica: &f" + formatTime(remaining)));
-            } else {
-                lore.add(color("&aPronto! Click per riscattare (ogni 24h)"));
-            }
-
-            gui.setItem(kit.slot, makeIcon(kit.icon, color(kit.displayName), lore));
+    public boolean canUseKit(Player player, KitInfo kit) {
+        if (player.isOp()) return true;
+        RankClanManager.RankInfo pRank = rankClan.getPlayerRank(player.getUniqueId());
+        if (pRank.getPriority() >= kit.minPriority) return true;
+        for (String r : kit.allowedRanks) {
+            if (pRank.getId().equalsIgnoreCase(r)) return true;
         }
+        return false;
+    }
 
-        player.openInventory(gui);
+    public long getRemainingCooldownMs(UUID uuid, KitInfo kit) {
+        long lastClaim = rankClan.getPlayersConfig().getLong("players." + uuid + ".kit-cd." + kit.id, 0L);
+        long cdMs = kit.cooldownHours * 3600L * 1000L;
+        long elapsed = System.currentTimeMillis() - lastClaim;
+        return Math.max(0L, cdMs - elapsed);
     }
 
     public void claimKit(Player player, String kitId) {
         KitInfo kit = kits.get(kitId.toLowerCase());
         if (kit == null) {
-            player.sendMessage(color("&cKit non trovato!"));
+            player.sendMessage(color("&cKit non trovato! Usa &e/kit &cper vedere tutti i kit."));
             return;
         }
-
-        RankClanManager.RankInfo playerRank = rankClanManager.getPlayerRank(player.getUniqueId());
-        RankClanManager.RankInfo reqRank = rankClanManager.getRank(kit.requiredRank);
-        int reqPriority = reqRank != null ? reqRank.getPriority() : 1;
-
-        if (playerRank.getPriority() < reqPriority) {
-            player.sendMessage(color("&cDevi avere almeno il rango " + (reqRank != null ? reqRank.getPrefix() : kit.requiredRank) + " &cper riscattare questo kit!"));
+        if (!canUseKit(player, kit)) {
+            player.sendMessage(color("&cIl tuo rango non sblocca questo kit!"));
+            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1f, 1f);
+            return;
+        }
+        long rem = getRemainingCooldownMs(player.getUniqueId(), kit);
+        if (rem > 0) {
+            player.sendMessage(color("&cDevi aspettare ancora &e" + formatDuration(rem) + " &cprima di riscattare questo kit."));
             player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1f, 1f);
             return;
         }
 
-        String cdPath = "players." + player.getUniqueId() + ".kit-cd." + kit.id;
-        long remaining = getRemainingCooldown(cdPath);
-        if (remaining > 0) {
-            player.sendMessage(color("&cPotrai riscattare di nuovo questo kit tra &e" + formatTime(remaining) + "&c."));
-            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1f, 1f);
-            return;
+        giveItemList(player, kit.items);
+        if (kit.money > 0) {
+            economy.addBalance(player.getUniqueId(), kit.money);
+            rankClan.updatePlayerVisuals(player);
         }
 
-        for (String spec : kit.itemSpecs) {
-            ItemStack item = parseItemSpec(spec);
-            if (item != null) {
-                Map<Integer, ItemStack> overflow = player.getInventory().addItem(item);
-                for (ItemStack drop : overflow.values()) {
-                    player.getWorld().dropItemNaturally(player.getLocation(), drop);
-                }
-            }
-        }
-
-        rankClanManager.getPlayersConfig().set(cdPath, System.currentTimeMillis());
-        rankClanManager.savePlayersConfig();
-
-        player.sendMessage(color("&aHai riscattato il " + kit.displayName + "&a! Torna tra 24 ore."));
-        player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.2f);
-    }
-
-    // ==================== DAILY REWARDS (/daily) ====================
-
-    public void openDailyGui(Player player) {
-        Inventory gui = Bukkit.createInventory(new GuiHolder(GuiHolder.Type.DAILY, 0, null), 27, color("&8&lRicompense Giornaliere"));
-        ItemStack filler = makeIcon(Material.GRAY_STAINED_GLASS_PANE, " ", Collections.<String>emptyList());
-        for (int i = 0; i < 27; i++) gui.setItem(i, filler);
+        rankClan.getPlayersConfig().set("players." + player.getUniqueId() + ".kit-cd." + kit.id, System.currentTimeMillis());
+        rankClan.savePlayersConfig();
 
         String currency = plugin.getConfig().getString("valuta", "$");
-        double everyoneMoney = plugin.getConfig().getDouble("daily.soldi-tutti", 150.0);
-        long remEveryone = getRemainingCooldown("players." + player.getUniqueId() + ".daily-everyone");
+        player.sendMessage(color("&aHai riscattato " + kit.displayName + " &a(+" + economy.format(kit.money) + currency + ")!"));
+        player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.3f);
+    }
 
-        List<String> loreAll = new ArrayList<>();
-        loreAll.add(color("&7Ricompensa giornaliera per tutti i giocatori:"));
-        loreAll.add(color("&8- &a+" + economy.format(everyoneMoney) + currency));
-        loreAll.add(color("&8- &eOggetti bonus giornalieri"));
-        loreAll.add("");
-        loreAll.add(remEveryone > 0 ? color("&eDisponibile tra: &f" + formatTime(remEveryone)) : color("&aClick per riscattare!"));
-        gui.setItem(11, makeIcon(Material.CHEST, color("&a&lRicompensa Giornaliera (Tutti)"), loreAll));
+    public void openKitGui(Player player) {
+        Inventory gui = Bukkit.createInventory(new GuiHolder(GuiHolder.Type.KITS, 0, null), 54,
+                color("&6&lKit del Server &8- &0Scegli un Kit"));
 
-        RankClanManager.RankInfo rank = rankClanManager.getPlayerRank(player.getUniqueId());
-        long remRank = getRemainingCooldown("players." + player.getUniqueId() + ".daily-rank");
+        ItemStack filler = makeIcon(Material.BLACK_STAINED_GLASS_PANE, " ", Collections.<String>emptyList());
+        for (int i = 0; i < 54; i++) gui.setItem(i, filler);
 
-        List<String> loreRank = new ArrayList<>();
-        loreRank.add(color("&7Bonus giornaliero del tuo rango: " + rank.getPrefix()));
-        loreRank.add(color("&8- &a+" + economy.format(rank.getDailyBonus()) + currency));
-        loreRank.add("");
-        loreRank.add(remRank > 0 ? color("&eDisponibile tra: &f" + formatTime(remRank)) : color("&aClick per riscattare!"));
-        gui.setItem(15, makeIcon(Material.ENDER_CHEST, color("&6&lRicompensa Giornaliera Rango"), loreRank));
+        int[] slots = {10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 25, 28, 29, 30, 31, 32, 33, 34};
+        int idx = 0;
+        String currency = plugin.getConfig().getString("valuta", "$");
+
+        for (KitInfo kit : kits.values()) {
+            if (idx >= slots.length) break;
+            boolean unlocked = canUseKit(player, kit);
+            long rem = getRemainingCooldownMs(player.getUniqueId(), kit);
+
+            List<String> lore = new ArrayList<>();
+            lore.add(color("&7Ricompensa: &a+" + economy.format(kit.money) + currency));
+            lore.add(color("&7Cooldown: &e" + kit.cooldownHours + " ore"));
+            lore.add("");
+            for (String itemStr : kit.items) {
+                String[] parts = itemStr.split(":");
+                String matNice = parts[0].toLowerCase().replace("_", " ");
+                String amt = parts.length > 1 ? parts[1] : "1";
+                lore.add(color("&8• &f" + amt + "x " + matNice));
+            }
+            lore.add("");
+            if (!unlocked) {
+                lore.add(color("&c&lBLOCCATO &7(Richiede un rango superiore)"));
+            } else if (rem > 0) {
+                lore.add(color("&e&lIN ATTESA: &f" + formatDuration(rem)));
+            } else {
+                lore.add(color("&a&lPRONTO! Click per riscattare"));
+            }
+
+            Material displayMat = unlocked ? kit.icon : Material.IRON_BARS;
+            gui.setItem(slots[idx++], makeIcon(displayMat, color(kit.displayName), lore));
+        }
 
         player.openInventory(gui);
     }
 
-    private void claimDailyEveryone(Player player) {
-        String cdPath = "players." + player.getUniqueId() + ".daily-everyone";
-        long rem = getRemainingCooldown(cdPath);
-        if (rem > 0) {
-            player.sendMessage(color("&cHai già riscattato la ricompensa giornaliera! Torna tra &e" + formatTime(rem) + "&c."));
-            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1f, 1f);
-            return;
-        }
+    public void openDailyGui(Player player) {
+        Inventory gui = Bukkit.createInventory(new GuiHolder(GuiHolder.Type.DAILY, 0, null), 27,
+                color("&6&lRicompensa Giornaliera"));
+        ItemStack filler = makeIcon(Material.BLACK_STAINED_GLASS_PANE, " ", Collections.<String>emptyList());
+        for (int i = 0; i < 27; i++) gui.setItem(i, filler);
 
-        double money = plugin.getConfig().getDouble("daily.soldi-tutti", 150.0);
+        long last = rankClan.getPlayersConfig().getLong("players." + player.getUniqueId() + ".daily-last", 0L);
+        long rem = Math.max(0L, (24L * 3600L * 1000L) - (System.currentTimeMillis() - last));
+        double dailyMoney = plugin.getConfig().getDouble("daily.soldi-tutti", 150.0);
         String currency = plugin.getConfig().getString("valuta", "$");
-        economy.addBalance(player.getUniqueId(), money);
 
-        for (String spec : plugin.getConfig().getStringList("daily.oggetti-tutti")) {
-            ItemStack item = parseItemSpec(spec);
-            if (item != null) {
-                player.getInventory().addItem(item);
-            }
+        List<String> lore = new ArrayList<>();
+        lore.add(color("&7Soldi giornalieri: &a+" + economy.format(dailyMoney) + currency));
+        for (String itemStr : plugin.getConfig().getStringList("daily.oggetti-tutti")) {
+            lore.add(color("&8• &f" + itemStr.replace(":", " x")));
         }
-
-        rankClanManager.getPlayersConfig().set(cdPath, System.currentTimeMillis());
-        rankClanManager.savePlayersConfig();
-        rankClanManager.updateAllPlayersVisuals();
-
-        player.sendMessage(color("&aHai riscattato la ricompensa giornaliera: &e+" + economy.format(money) + currency + "&a!"));
-        player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.3f);
-    }
-
-    private void claimDailyRank(Player player) {
-        String cdPath = "players." + player.getUniqueId() + ".daily-rank";
-        long rem = getRemainingCooldown(cdPath);
+        lore.add("");
         if (rem > 0) {
-            player.sendMessage(color("&cHai già riscattato la ricompensa del tuo rango! Torna tra &e" + formatTime(rem) + "&c."));
-            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1f, 1f);
-            return;
+            lore.add(color("&cTorna tra &e" + formatDuration(rem)));
+        } else {
+            lore.add(color("&a&lClick per riscattare ora!"));
         }
 
-        RankClanManager.RankInfo rank = rankClanManager.getPlayerRank(player.getUniqueId());
-        double bonus = rank.getDailyBonus();
-        String currency = plugin.getConfig().getString("valuta", "$");
-        economy.addBalance(player.getUniqueId(), bonus);
-
-        rankClanManager.getPlayersConfig().set(cdPath, System.currentTimeMillis());
-        rankClanManager.savePlayersConfig();
-        rankClanManager.updateAllPlayersVisuals();
-
-        player.sendMessage(color("&aHai riscattato il bonus giornaliero " + rank.getPrefix() + "&a: &e+" + economy.format(bonus) + currency + "&a!"));
-        player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.3f);
+        gui.setItem(13, makeIcon(rem > 0 ? Material.MINECART : Material.CHEST_MINECART,
+                color("&e&lPremio Giornaliero"), lore));
+        player.openInventory(gui);
     }
 
     @EventHandler
@@ -306,54 +294,68 @@ public class KitDailyManager implements Listener {
         event.setCancelled(true);
         if (!(event.getWhoClicked() instanceof Player)) return;
         Player player = (Player) event.getWhoClicked();
-        int slot = event.getSlot();
 
         if (holder.getType() == GuiHolder.Type.KITS) {
+            if (event.getCurrentItem() == null || event.getCurrentItem().getItemMeta() == null) return;
+            String clickedName = event.getCurrentItem().getItemMeta().getDisplayName();
             for (KitInfo kit : kits.values()) {
-                if (kit.slot == slot) {
+                if (color(kit.displayName).equals(clickedName)) {
                     player.closeInventory();
                     claimKit(player, kit.id);
                     return;
                 }
             }
-        } else if (holder.getType() == GuiHolder.Type.DAILY) {
-            if (slot == 11) {
-                player.closeInventory();
-                claimDailyEveryone(player);
-            } else if (slot == 15) {
-                player.closeInventory();
-                claimDailyRank(player);
+        } else if (holder.getType() == GuiHolder.Type.DAILY && event.getSlot() == 13) {
+            long last = rankClan.getPlayersConfig().getLong("players." + player.getUniqueId() + ".daily-last", 0L);
+            long rem = Math.max(0L, (24L * 3600L * 1000L) - (System.currentTimeMillis() - last));
+            if (rem > 0) {
+                player.sendMessage(color("&cHai già riscattato il premio giornaliero! Torna tra &e" + formatDuration(rem) + "&c."));
+                player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1f, 1f);
+                return;
+            }
+            double dailyMoney = plugin.getConfig().getDouble("daily.soldi-tutti", 150.0);
+            economy.addBalance(player.getUniqueId(), dailyMoney);
+            giveItemList(player, plugin.getConfig().getStringList("daily.oggetti-tutti"));
+            rankClan.getPlayersConfig().set("players." + player.getUniqueId() + ".daily-last", System.currentTimeMillis());
+            rankClan.savePlayersConfig();
+            rankClan.updatePlayerVisuals(player);
+
+            String currency = plugin.getConfig().getString("valuta", "$");
+            player.sendMessage(color("&aHai riscattato la ricompensa giornaliera (+&e" + economy.format(dailyMoney) + currency + "&a)!"));
+            player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.4f);
+            player.closeInventory();
+        }
+    }
+
+    private void giveItemList(Player player, List<String> itemStrings) {
+        for (String entry : itemStrings) {
+            String[] parts = entry.split(":");
+            Material mat = resolveMaterial(parts[0], null);
+            if (mat == null || !mat.isItem()) continue;
+            int amount = 1;
+            if (parts.length > 1) {
+                try {
+                    amount = Math.max(1, Integer.parseInt(parts[1].trim()));
+                } catch (NumberFormatException ignored) {}
+            }
+            HashMap<Integer, ItemStack> overflow = player.getInventory().addItem(new ItemStack(mat, amount));
+            for (ItemStack drop : overflow.values()) {
+                player.getWorld().dropItemNaturally(player.getLocation(), drop);
             }
         }
     }
 
-    private ItemStack parseItemSpec(String spec) {
-        String[] parts = spec.split(":");
-        Material mat = Material.matchMaterial(parts[0]);
-        if (mat == null) return null;
-        int amount = parts.length >= 2 ? Integer.parseInt(parts[1]) : 1;
-        ItemStack item = new ItemStack(mat, amount);
-        if (parts.length >= 4) {
-            @SuppressWarnings("deprecation")
-            Enchantment ench = Enchantment.getByName(parts[2].toUpperCase());
-            if (ench != null) {
-                item.addUnsafeEnchantment(ench, Integer.parseInt(parts[3]));
-            }
-        }
-        return item;
+    private Material resolveMaterial(String name, Material fallback) {
+        Material m = Material.matchMaterial(name.trim().toUpperCase());
+        return m != null ? m : fallback;
     }
 
-    private long getRemainingCooldown(String path) {
-        long lastClaim = rankClanManager.getPlayersConfig().getLong(path, 0L);
-        long elapsed = System.currentTimeMillis() - lastClaim;
-        return elapsed >= DAY_MILLIS ? 0L : (DAY_MILLIS - elapsed);
-    }
-
-    private String formatTime(long millis) {
-        long totalSec = millis / 1000L;
+    private String formatDuration(long ms) {
+        long totalSec = ms / 1000L;
         long hours = totalSec / 3600L;
         long mins = (totalSec % 3600L) / 60L;
-        return hours + "h " + mins + "m";
+        if (hours > 0) return hours + "h " + mins + "m";
+        return Math.max(1, mins) + "m";
     }
 
     private ItemStack makeIcon(Material mat, String name, List<String> lore) {
