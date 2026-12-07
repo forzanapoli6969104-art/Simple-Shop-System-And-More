@@ -86,6 +86,10 @@ public class RankClanManager implements Listener {
         this.adminSmpManager = adminSmpManager;
     }
 
+    public void reload() {
+        loadAll();
+    }
+
     public void loadAll() {
         if (!ranksFile.exists()) {
             generateDefaultRanks();
