@@ -1,9 +1,9 @@
 name: SimpleShop
-version: 2.2
+version: 2.3
 main: it.tuoserver.simpleshop.SimpleShop
 api-version: '1.21'
 author: TuoNome
-description: Core SMP completo 1.21.11 con Shop, Aste, Clan, Ranghi, Kit, Scoreboard e Config GUI
+description: Core SMP completo 1.21.11 con Shop, Aste, Clan, Ranghi, Kit, Scoreboard, Config GUI e Zone Protette
 
 commands:
   shop:
@@ -21,6 +21,10 @@ commands:
     description: Apre il menu di configurazione in gioco (Owner/Admin)
     usage: /shopconfig
     aliases: [smpconfig, config]
+  zone:
+    description: Gestisce le zone protette del server (Solo Owner in config)
+    usage: /zone <wand|create|edit|toggle|list|delete>
+    aliases: [region, protect, wand]
   soldi:
     description: Controlla il tuo saldo o quello di un altro giocatore
     usage: /soldi [giocatore]
