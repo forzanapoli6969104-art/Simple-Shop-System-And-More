@@ -32,7 +32,6 @@ import org.bukkit.persistence.PersistentDataType;
 
 import java.io.File;
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
@@ -50,13 +49,14 @@ public class RegionManager implements Listener {
         public final int minX, minY, minZ;
         public final int maxX, maxY, maxZ;
         public boolean enabled;
+        public boolean override;
         public boolean denyBreak;
         public boolean denyPlace;
         public boolean denyInteract;
         public boolean denyPvp;
 
         public ProtectedRegion(String name, String world, int minX, int minY, int minZ,
-                               int maxX, int maxY, int maxZ, boolean enabled,
+                               int maxX, int maxY, int maxZ, boolean enabled, boolean override,
                                boolean denyBreak, boolean denyPlace, boolean denyInteract, boolean denyPvp) {
             this.name = name;
             this.world = world;
@@ -67,6 +67,7 @@ public class RegionManager implements Listener {
             this.maxY = maxY;
             this.maxZ = maxZ;
             this.enabled = enabled;
+            this.override = override;
             this.denyBreak = denyBreak;
             this.denyPlace = denyPlace;
             this.denyInteract = denyInteract;
@@ -94,6 +95,10 @@ public class RegionManager implements Listener {
 
         public int getLength() {
             return (maxZ - minZ) + 1;
+        }
+
+        public long getVolume() {
+            return (long) getWidth() * getHeight() * getLength();
         }
     }
 
@@ -140,6 +145,7 @@ public class RegionManager implements Listener {
             int maxY = r.getInt("maxY");
             int maxZ = r.getInt("maxZ");
             boolean enabled = r.getBoolean("enabled", true);
+            boolean override = r.getBoolean("override", false);
             boolean denyBreak = r.getBoolean("denyBreak", true);
             boolean denyPlace = r.getBoolean("denyPlace", true);
             boolean denyInteract = r.getBoolean("denyInteract", true);
@@ -147,7 +153,7 @@ public class RegionManager implements Listener {
 
             regions.put(key.toLowerCase(), new ProtectedRegion(
                     key, world, minX, minY, minZ, maxX, maxY, maxZ,
-                    enabled, denyBreak, denyPlace, denyInteract, denyPvp
+                    enabled, override, denyBreak, denyPlace, denyInteract, denyPvp
             ));
         }
     }
@@ -164,6 +170,7 @@ public class RegionManager implements Listener {
             regionsConfig.set(path + ".maxY", r.maxY);
             regionsConfig.set(path + ".maxZ", r.maxZ);
             regionsConfig.set(path + ".enabled", r.enabled);
+            regionsConfig.set(path + ".override", r.override);
             regionsConfig.set(path + ".denyBreak", r.denyBreak);
             regionsConfig.set(path + ".denyPlace", r.denyPlace);
             regionsConfig.set(path + ".denyInteract", r.denyInteract);
@@ -184,6 +191,30 @@ public class RegionManager implements Listener {
         return regions.get(name.toLowerCase());
     }
 
+    /**
+     * Resolves which zone controls a location:
+     * 1. Active Override Zones (/orzone) always win over normal zones (smallest volume wins if nested).
+     * 2. Otherwise, active Normal Zones (/zone) apply (smallest volume wins if nested).
+     */
+    private ProtectedRegion getEffectiveRegionAt(Location loc) {
+        ProtectedRegion bestOverride = null;
+        ProtectedRegion bestNormal = null;
+
+        for (ProtectedRegion r : regions.values()) {
+            if (!r.enabled || !r.contains(loc)) continue;
+            if (r.override) {
+                if (bestOverride == null || r.getVolume() < bestOverride.getVolume()) {
+                    bestOverride = r;
+                }
+            } else {
+                if (bestNormal == null || r.getVolume() < bestNormal.getVolume()) {
+                    bestNormal = r;
+                }
+            }
+        }
+        return bestOverride != null ? bestOverride : bestNormal;
+    }
+
     // ==================== WAND & SELECTION ====================
 
     public void giveWand(Player player) {
@@ -195,14 +226,15 @@ public class RegionManager implements Listener {
                     color("&eClick Sinistro su un blocco: &fAngolo 1"),
                     color("&eClick Destro su un blocco: &fAngolo 2"),
                     "",
-                    color("&7Poi usa &a/zone create <nome> &7per creare la zona.")
+                    color("&7Usa &a/zone create <nome> &7(zona normale)"),
+                    color("&7Oppure &b/orzone create <nome> &7(sovrascrive zone normali)")
             ));
             meta.getPersistentDataContainer().set(wandKey, PersistentDataType.BYTE, (byte) 1);
             wand.setItemMeta(meta);
         }
         player.getInventory().addItem(wand);
         player.sendMessage(color("&aHai ricevuto l'&6Ascia Selezione Zone&a!"));
-        player.sendMessage(color("&7Click Sinistro = Angolo 1 | Click Destro = Angolo 2 | Poi &e/zone create <nome>"));
+        player.sendMessage(color("&7Sinistro = Angolo 1 | Destro = Angolo 2 | Poi &e/zone create <nome> &7o &b/orzone create <nome>"));
     }
 
     private boolean isWand(ItemStack item) {
@@ -211,7 +243,7 @@ public class RegionManager implements Listener {
         return meta != null && meta.getPersistentDataContainer().has(wandKey, PersistentDataType.BYTE);
     }
 
-    public boolean createRegionFromSelection(Player player, String rawName) {
+    public boolean createRegionFromSelection(Player player, String rawName, boolean isOverride) {
         String cleanName = rawName.toLowerCase().replaceAll("[^a-z0-9_-]", "");
         if (cleanName.isEmpty()) {
             player.sendMessage(color("&cNome zona non valido! Usa solo lettere e numeri (es. spawn)."));
@@ -240,15 +272,19 @@ public class RegionManager implements Listener {
         int maxY = Math.max(p1.getBlockY(), p2.getBlockY());
         int maxZ = Math.max(p1.getBlockZ(), p2.getBlockZ());
 
+        // Override zones default to allowing build/break/interact so rooms inside protected areas work immediately
+        boolean defaultDenyBuild = !isOverride;
+
         ProtectedRegion region = new ProtectedRegion(
                 cleanName, p1.getWorld().getName(),
                 minX, minY, minZ, maxX, maxY, maxZ,
-                true, true, true, true, true
+                true, isOverride, defaultDenyBuild, defaultDenyBuild, defaultDenyBuild, true
         );
         regions.put(cleanName, region);
         save();
 
-        player.sendMessage(color("&aZona &e" + cleanName + " &acreata! (" + region.getWidth() + "x" + region.getHeight() + "x" + region.getLength() + ")"));
+        String typeTag = isOverride ? "&b[OVERRIDE]" : "&6[NORMALE]";
+        player.sendMessage(color("&aZona " + typeTag + " &e" + cleanName + " &acreata! (" + region.getWidth() + "x" + region.getHeight() + "x" + region.getLength() + ")"));
         openRegionEditGui(player, cleanName);
         return true;
     }
@@ -269,21 +305,26 @@ public class RegionManager implements Listener {
 
     // ==================== GUIS ====================
 
-    public void openRegionListGui(Player player) {
+    public void openRegionListGui(Player player, boolean onlyOverrides) {
         if (!adminSmp.isOwner(player)) {
             player.sendMessage(color("&cSolo gli Owner configurati in config.yml possono gestire le zone."));
             return;
         }
 
-        Inventory gui = Bukkit.createInventory(new GuiHolder(GuiHolder.Type.REGION_LIST, 0, null), 54,
-                color("&6&lZone Protette del Server"));
+        String title = onlyOverrides ? "&b&lZone Override (/orzone)" : "&6&lZone Protette del Server";
+        Inventory gui = Bukkit.createInventory(new GuiHolder(GuiHolder.Type.REGION_LIST, 0, null), 54, color(title));
 
         int slot = 0;
         for (ProtectedRegion r : regions.values()) {
+            if (onlyOverrides && !r.override) continue;
             if (slot >= 45) break;
-            Material iconMat = r.enabled ? Material.LIME_WOOL : Material.RED_WOOL;
+            Material iconMat = r.override
+                    ? (r.enabled ? Material.CYAN_WOOL : Material.ORANGE_WOOL)
+                    : (r.enabled ? Material.LIME_WOOL : Material.RED_WOOL);
             String statusText = r.enabled ? "&aATTIVA" : "&cDISATTIVATA (Modificabile)";
+            String modeText = r.override ? "&b&lOVERRIDE (Sovrascrive zone normali)" : "&6NORMALE";
             gui.setItem(slot++, makeIcon(iconMat, color("&e&l" + r.name), Arrays.asList(
+                    color("&7Tipo: " + modeText),
                     color("&7Stato: " + statusText),
                     color("&7Mondo: &f" + r.world),
                     color("&7Dimensioni: &b" + r.getWidth() + " x " + r.getHeight() + " x " + r.getLength()),
@@ -328,10 +369,22 @@ public class RegionManager implements Listener {
                 color("&e&lStato Protezione Zona"),
                 Arrays.asList(
                         color("&7Stato attuale: " + (r.enabled ? "&a&lATTIVA" : "&c&lDISATTIVATA")),
-                        color("&7Disattivala temporaneamente se devi"),
+                        color("&7Disattivala temporaneamente per"),
                         color("&7costruire o modificare questa zona."),
                         "",
                         color("&fClick per attivare / disattivare")
+                )
+        ));
+
+        gui.setItem(11, makeIcon(
+                r.override ? Material.NETHER_STAR : Material.PAPER,
+                color("&b&lPriorità Override (/orzone)"),
+                Arrays.asList(
+                        color("&7Modalità: " + (r.override ? "&b&lOVERRIDE ATTIVO" : "&6NORMALE")),
+                        color("&7Se attivo, questa zona sovrascrive"),
+                        color("&7le regole delle zone normali intorno."),
+                        "",
+                        color("&fClick per cambiare modalità")
                 )
         ));
 
@@ -411,13 +464,14 @@ public class RegionManager implements Listener {
 
         if (type == GuiHolder.Type.REGION_EDIT) {
             if (slot == 22) {
-                openRegionListGui(player);
+                openRegionListGui(player, false);
                 return;
             }
             ProtectedRegion r = getRegion(holder.getExtra());
             if (r == null) return;
 
             if (slot == 10) r.enabled = !r.enabled;
+            else if (slot == 11) r.override = !r.override;
             else if (slot == 12) r.denyBreak = !r.denyBreak;
             else if (slot == 13) r.denyPlace = !r.denyPlace;
             else if (slot == 14) r.denyInteract = !r.denyInteract;
@@ -469,56 +523,44 @@ public class RegionManager implements Listener {
             int w = Math.abs(p1.getBlockX() - p2.getBlockX()) + 1;
             int h = Math.abs(p1.getBlockY() - p2.getBlockY()) + 1;
             int l = Math.abs(p1.getBlockZ() - p2.getBlockZ()) + 1;
-            player.sendMessage(color("&7Dimensioni selezionate: &b" + w + " (Larghezza) x " + h + " (Altezza) x " + l + " (Lunghezza)"));
-            player.sendMessage(color("&7Scrivi &a/zone create <nome> &7per salvare e scegliere i divieti."));
+            player.sendMessage(color("&7Dimensioni: &b" + w + " (Larghezza) x " + h + " (Altezza) x " + l + " (Lunghezza)"));
+            player.sendMessage(color("&7Usa &a/zone create <nome> &7oppure &b/orzone create <nome>&7."));
         }
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBlockBreak(BlockBreakEvent event) {
-        Location loc = event.getBlock().getLocation();
-        for (ProtectedRegion r : regions.values()) {
-            if (r.enabled && r.denyBreak && r.contains(loc)) {
-                event.setCancelled(true);
-                event.getPlayer().sendMessage(color("&cNon puoi rompere blocchi in questa zona protetta!"));
-                return;
-            }
+        ProtectedRegion r = getEffectiveRegionAt(event.getBlock().getLocation());
+        if (r != null && r.denyBreak) {
+            event.setCancelled(true);
+            event.getPlayer().sendMessage(color("&cNon puoi rompere blocchi in questa zona protetta!"));
         }
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBlockPlace(BlockPlaceEvent event) {
-        Location loc = event.getBlock().getLocation();
-        for (ProtectedRegion r : regions.values()) {
-            if (r.enabled && r.denyPlace && r.contains(loc)) {
-                event.setCancelled(true);
-                event.getPlayer().sendMessage(color("&cNon puoi piazzare blocchi in questa zona protetta!"));
-                return;
-            }
+        ProtectedRegion r = getEffectiveRegionAt(event.getBlock().getLocation());
+        if (r != null && r.denyPlace) {
+            event.setCancelled(true);
+            event.getPlayer().sendMessage(color("&cNon puoi piazzare blocchi in questa zona protetta!"));
         }
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBucketEmpty(PlayerBucketEmptyEvent event) {
-        Location loc = event.getBlock().getLocation();
-        for (ProtectedRegion r : regions.values()) {
-            if (r.enabled && r.denyPlace && r.contains(loc)) {
-                event.setCancelled(true);
-                event.getPlayer().sendMessage(color("&cNon puoi usare secchi in questa zona protetta!"));
-                return;
-            }
+        ProtectedRegion r = getEffectiveRegionAt(event.getBlock().getLocation());
+        if (r != null && r.denyPlace) {
+            event.setCancelled(true);
+            event.getPlayer().sendMessage(color("&cNon puoi usare secchi in questa zona protetta!"));
         }
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onBucketFill(PlayerBucketFillEvent event) {
-        Location loc = event.getBlock().getLocation();
-        for (ProtectedRegion r : regions.values()) {
-            if (r.enabled && r.denyBreak && r.contains(loc)) {
-                event.setCancelled(true);
-                event.getPlayer().sendMessage(color("&cNon puoi raccogliere liquidi in questa zona protetta!"));
-                return;
-            }
+        ProtectedRegion r = getEffectiveRegionAt(event.getBlock().getLocation());
+        if (r != null && r.denyBreak) {
+            event.setCancelled(true);
+            event.getPlayer().sendMessage(color("&cNon puoi raccogliere liquidi in questa zona protetta!"));
         }
     }
 
@@ -528,11 +570,9 @@ public class RegionManager implements Listener {
         if (clicked == null) return;
 
         if (event.getAction() == Action.PHYSICAL) {
-            for (ProtectedRegion r : regions.values()) {
-                if (r.enabled && r.denyInteract && r.contains(clicked.getLocation())) {
-                    event.setCancelled(true);
-                    return;
-                }
+            ProtectedRegion r = getEffectiveRegionAt(clicked.getLocation());
+            if (r != null && r.denyInteract) {
+                event.setCancelled(true);
             }
             return;
         }
@@ -541,13 +581,11 @@ public class RegionManager implements Listener {
             if (isWand(event.getPlayer().getInventory().getItemInMainHand()) && adminSmp.isOwner(event.getPlayer())) {
                 return;
             }
-            for (ProtectedRegion r : regions.values()) {
-                if (r.enabled && r.denyInteract && r.contains(clicked.getLocation())) {
-                    event.setCancelled(true);
-                    if (event.getHand() == EquipmentSlot.HAND) {
-                        event.getPlayer().sendMessage(color("&cNon puoi interagire con questo blocco in questa zona protetta!"));
-                    }
-                    return;
+            ProtectedRegion r = getEffectiveRegionAt(clicked.getLocation());
+            if (r != null && r.denyInteract) {
+                event.setCancelled(true);
+                if (event.getHand() == EquipmentSlot.HAND) {
+                    event.getPlayer().sendMessage(color("&cNon puoi interagire con questo blocco in questa zona protetta!"));
                 }
             }
         }
@@ -570,12 +608,11 @@ public class RegionManager implements Listener {
 
         if (attacker == null || attacker.equals(victim)) return;
 
-        for (ProtectedRegion r : regions.values()) {
-            if (r.enabled && r.denyPvp && (r.contains(victim.getLocation()) || r.contains(attacker.getLocation()))) {
-                event.setCancelled(true);
-                attacker.sendMessage(color("&cIl PvP è disabilitato in questa zona!"));
-                return;
-            }
+        ProtectedRegion victimReg = getEffectiveRegionAt(victim.getLocation());
+        ProtectedRegion attackerReg = getEffectiveRegionAt(attacker.getLocation());
+        if ((victimReg != null && victimReg.denyPvp) || (attackerReg != null && attackerReg.denyPvp)) {
+            event.setCancelled(true);
+            attacker.sendMessage(color("&cIl PvP è disabilitato in questa zona!"));
         }
     }
 
