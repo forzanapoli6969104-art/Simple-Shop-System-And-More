@@ -1,9 +1,9 @@
 name: SimpleShop
-version: 2.3
+version: 2.4
 main: it.tuoserver.simpleshop.SimpleShop
 api-version: '1.21'
 author: TuoNome
-description: Core SMP completo 1.21.11 con Shop, Aste, Clan, Ranghi, Kit, Scoreboard, Config GUI e Zone Protette
+description: Core SMP completo 1.21.11 con Shop, Aste, Clan, Ranghi, Multi-Kit, Zone Override e Essentials
 
 commands:
   shop:
@@ -16,15 +16,22 @@ commands:
   shopreload:
     description: Ricarica tutte le configurazioni del plugin
     usage: /shopreload
-    permission: simpleshop.admin
   shopconfig:
-    description: Apre il menu di configurazione in gioco (Owner/Admin)
+    description: Apre il menu di configurazione in gioco
     usage: /shopconfig
     aliases: [smpconfig, config]
+  opperms:
+    description: Configura cosa possono fare OP e Admin (Solo Owner in config)
+    usage: /opperms
+    aliases: [adminperms, staffperms, permessiop]
   zone:
-    description: Gestisce le zone protette del server (Solo Owner in config)
+    description: Gestisce le zone protette normali (Solo Owner in config)
     usage: /zone <wand|create|edit|toggle|list|delete>
     aliases: [region, protect, wand]
+  orzone:
+    description: Crea e gestisce zone che sovrascrivono le zone normali (Solo Owner in config)
+    usage: /orzone <wand|create|edit|toggle|list|delete>
+    aliases: [overridezone, subzone]
   soldi:
     description: Controlla il tuo saldo o quello di un altro giocatore
     usage: /soldi [giocatore]
@@ -34,9 +41,8 @@ commands:
     usage: /paga <giocatore> <importo>
     aliases: [pay]
   eco:
-    description: Gestisce i soldi dei giocatori (Admin)
+    description: Gestisce i soldi dei giocatori
     usage: /eco <give|take|set> <giocatore> <importo>
-    permission: simpleshop.admin
   setrank:
     description: Imposta il rango di un giocatore
     usage: /setrank <giocatore> <rango>
@@ -44,19 +50,19 @@ commands:
     description: Crea o modifica un rango
     usage: /createrank <nome> <priorita> <prefisso>
   prefix:
-    description: Imposta o rimuove il prefisso personalizzato di un giocatore
+    description: Imposta o rimuove il prefisso personalizzato
     usage: /prefix <set|clear> <giocatore> [prefisso]
   suffix:
-    description: Imposta o rimuove il suffisso personalizzato di un giocatore
+    description: Imposta o rimuove il suffisso personalizzato
     usage: /suffix <set|clear> <giocatore> [suffisso]
   clan:
     description: Gestisci il tuo clan
-    usage: /clan <create|invite|accept|leave|kick|disband|info|chat>
+    usage: /clan <create|invite|accept|leave|kick|info>
   cc:
     description: Scrivi nella chat del tuo clan
     usage: /cc <messaggio>
   kit:
-    description: Apre il menu dei kit giornalieri basati sul rango
+    description: Apre il menu dei kit basati sul rango
     usage: /kit [nome]
     aliases: [kits]
   daily:
@@ -68,7 +74,7 @@ commands:
     usage: /ah [sell <prezzo>]
     aliases: [asta, auction]
   admin:
-    description: Apre il Pannello Admin (solo OP)
+    description: Apre il Pannello Admin
     usage: /admin
   stats:
     description: Mostra le statistiche di un giocatore
@@ -79,7 +85,7 @@ commands:
     usage: /rules
     aliases: [rule, regole]
   info:
-    description: Mostra la lista completa dei comandi e a cosa servono
+    description: Mostra la lista completa dei comandi
     usage: /info [1|2|admin]
     aliases: [help, aiuto, comandi]
   spawn:
@@ -88,9 +94,27 @@ commands:
   setspawn:
     description: Imposta lo spawn del server
     usage: /setspawn
+  warp:
+    description: Teletrasporta a un warp del server
+    usage: /warp <nome>
+  warps:
+    description: Mostra la lista dei warp disponibili
+    usage: /warps
+  setwarp:
+    description: Crea un warp nella tua posizione
+    usage: /setwarp <nome>
+  delwarp:
+    description: Elimina un warp
+    usage: /delwarp <nome>
+  back:
+    description: Torna alla posizione precedente o al punto di morte
+    usage: /back
   home:
     description: Teletrasporta alla tua casa
     usage: /home [nome]
+  homes:
+    description: Elenca le tue case salvate
+    usage: /homes
   sethome:
     description: Imposta una casa nella posizione attuale
     usage: /sethome [nome]
@@ -106,8 +130,52 @@ commands:
   tpdeny:
     description: Rifiuta una richiesta di teletrasporto
     usage: /tpdeny
+  ec:
+    description: Apre la tua Ender Chest ovunque
+    usage: /ec
+    aliases: [enderchest]
+  craft:
+    description: Apre un Banco da Lavoro portatile
+    usage: /craft
+    aliases: [workbench]
+  trash:
+    description: Apre un cestino per eliminare oggetti inutili
+    usage: /trash
+    aliases: [cestino]
+  heal:
+    description: Ripristina salute e fame
+    usage: /heal [giocatore]
+  feed:
+    description: Ripristina la fame
+    usage: /feed [giocatore]
+  gm:
+    description: Cambia modalità di gioco
+    usage: /gm <0|1|2|3|s|c|a|sp> [giocatore]
+    aliases: [gamemode]
+  fly:
+    description: Attiva o disattiva il volo
+    usage: /fly [giocatore]
+  broadcast:
+    description: Invia un annuncio globale a tutto il server
+    usage: /broadcast <messaggio>
+    aliases: [bc]
+  invsee:
+    description: Visualizza e gestisce l'inventario di un giocatore
+    usage: /invsee <giocatore>
+  mute:
+    description: Silenzia un giocatore in chat
+    usage: /mute <giocatore>
+  unmute:
+    description: Riabilita la chat a un giocatore mutato
+    usage: /unmute <giocatore>
+  day:
+    description: Imposta l'orario su giorno
+    usage: /day
+  sun:
+    description: Imposta il meteo su sereno
+    usage: /sun
 
 permissions:
   simpleshop.admin:
-    description: Permette di usare i comandi admin
+    description: Permette di usare i comandi admin base
     default: op
