@@ -48,9 +48,13 @@ public class SimpleShop extends JavaPlugin implements Listener {
         String[] smpCmdNames = {
                 "setrank", "createrank", "prefix", "suffix",
                 "clan", "cc", "kit", "daily", "ah", "admin",
-                "stats", "rules", "info", "shopconfig", "zone",
-                "spawn", "setspawn", "home", "sethome", "delhome",
-                "tpa", "tpaccept", "tpdeny"
+                "stats", "rules", "info", "shopconfig", "opperms",
+                "zone", "orzone",
+                "spawn", "setspawn", "warp", "warps", "setwarp", "delwarp", "back",
+                "home", "homes", "sethome", "delhome",
+                "tpa", "tpaccept", "tpdeny",
+                "ec", "craft", "trash", "heal", "feed", "gm", "fly",
+                "broadcast", "invsee", "mute", "unmute", "day", "sun"
         };
         for (String cmd : smpCmdNames) {
             if (getCommand(cmd) != null) {
@@ -75,7 +79,7 @@ public class SimpleShop extends JavaPlugin implements Listener {
             }
         }, 20L, 40L);
 
-        getLogger().info("SimpleShop SMP Core 2.3 abilitato con successo!");
+        getLogger().info("SimpleShop SMP Core 2.4 abilitato con successo!");
     }
 
     @Override
