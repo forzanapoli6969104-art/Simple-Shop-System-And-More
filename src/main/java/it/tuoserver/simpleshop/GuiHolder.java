@@ -18,7 +18,9 @@ public class GuiHolder implements InventoryHolder {
         CONFIG_DISCOUNT,
         CONFIG_ITEMS_CATS,
         CONFIG_ITEMS_LIST,
-        CONFIG_ITEM_EDIT
+        CONFIG_ITEM_EDIT,
+        REGION_LIST,
+        REGION_EDIT
     }
 
     private final Type type;
