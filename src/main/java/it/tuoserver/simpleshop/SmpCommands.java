@@ -24,15 +24,18 @@ public class SmpCommands implements CommandExecutor, TabCompleter {
     private final AuctionManager auction;
     private final AdminSmpManager adminSmp;
     private final ConfigMenuManager configMenu;
+    private final RegionManager regionManager;
 
     public SmpCommands(SimpleShop plugin, RankClanManager rankClan, KitDailyManager kitDaily,
-                       AuctionManager auction, AdminSmpManager adminSmp, ConfigMenuManager configMenu) {
+                       AuctionManager auction, AdminSmpManager adminSmp, ConfigMenuManager configMenu,
+                       RegionManager regionManager) {
         this.plugin = plugin;
         this.rankClan = rankClan;
         this.kitDaily = kitDaily;
         this.auction = auction;
         this.adminSmp = adminSmp;
         this.configMenu = configMenu;
+        this.regionManager = regionManager;
     }
 
     @Override
@@ -47,6 +50,74 @@ public class SmpCommands implements CommandExecutor, TabCompleter {
             case "shopconfig":
                 if (!(sender instanceof Player)) return true;
                 configMenu.openMainConfigMenu((Player) sender);
+                return true;
+
+            case "zone":
+                if (!(sender instanceof Player)) return true;
+                Player zp = (Player) sender;
+                if (!adminSmp.isOwner(zp)) {
+                    zp.sendMessage(color("&cSolo gli Owner configurati in config.yml possono usare questo comando."));
+                    return true;
+                }
+
+                if (label.equalsIgnoreCase("wand") || (args.length > 0 && args[0].equalsIgnoreCase("wand"))) {
+                    regionManager.giveWand(zp);
+                    return true;
+                }
+
+                if (args.length == 0 || args[0].equalsIgnoreCase("list") || args[0].equalsIgnoreCase("menu")) {
+                    regionManager.openRegionListGui(zp);
+                    return true;
+                }
+
+                String zSub = args[0].toLowerCase();
+                if (zSub.equals("create")) {
+                    if (args.length < 2) {
+                        zp.sendMessage(color("&cUso: /zone create <nome>"));
+                        return true;
+                    }
+                    regionManager.createRegionFromSelection(zp, args[1]);
+                    return true;
+                }
+
+                if (zSub.equals("edit")) {
+                    if (args.length < 2) {
+                        zp.sendMessage(color("&cUso: /zone edit <nome>"));
+                        return true;
+                    }
+                    regionManager.openRegionEditGui(zp, args[1]);
+                    return true;
+                }
+
+                if (zSub.equals("toggle")) {
+                    if (args.length < 2) {
+                        zp.sendMessage(color("&cUso: /zone toggle <nome>"));
+                        return true;
+                    }
+                    if (regionManager.toggleRegion(args[1])) {
+                        RegionManager.ProtectedRegion r = regionManager.getRegion(args[1]);
+                        zp.sendMessage(color("&6[Zone] &fProtezione per &e" + r.name + "&f: "
+                                + (r.enabled ? "&a&lRIATTIVATA" : "&c&lDISATTIVATA (Ora puoi modificare la zona)")));
+                    } else {
+                        zp.sendMessage(color("&cZona non trovata."));
+                    }
+                    return true;
+                }
+
+                if (zSub.equals("delete")) {
+                    if (args.length < 2) {
+                        zp.sendMessage(color("&cUso: /zone delete <nome>"));
+                        return true;
+                    }
+                    if (regionManager.deleteRegion(args[1])) {
+                        zp.sendMessage(color("&aZona &e" + args[1] + " &aeliminata definitivamente."));
+                    } else {
+                        zp.sendMessage(color("&cZona non trovata."));
+                    }
+                    return true;
+                }
+
+                zp.sendMessage(color("&6&lComandi Zone (Solo Owner): &e/wand &7| &e/zone create <nome> &7| &e/zone edit <nome> &7| &e/zone toggle <nome> &7| &e/zone list &7| &e/zone delete <nome>"));
                 return true;
 
             case "setrank":
@@ -412,6 +483,7 @@ public class SmpCommands implements CommandExecutor, TabCompleter {
 
         if (section.equals("admin")) {
             sender.sendMessage(color("&4&l=== GUIDA COMANDI ADMIN / OWNER ==="));
+            sender.sendMessage(color("&e/wand &8| &e/zone <create|edit|toggle|list|delete> &8- &fProtegge spawn e zone (Solo Owner)."));
             sender.sendMessage(color("&e/shopconfig &8- &fApre il menu config (Owner, Sconti Shop e Prezzi)."));
             sender.sendMessage(color("&e/admin &8- &fApre il pannello admin (cura, TP, giorno, permessi OP)."));
             sender.sendMessage(color("&e/setrank <player> <rango> &8- &fAssegna un rango a un giocatore."));
@@ -459,6 +531,14 @@ public class SmpCommands implements CommandExecutor, TabCompleter {
         if (cmd.equals("info") && args.length == 1) {
             list.addAll(Arrays.asList("1", "2"));
             if (sender.hasPermission("simpleshop.admin")) list.add("admin");
+        } else if (cmd.equals("zone") && sender instanceof Player && adminSmp.isOwner((Player) sender)) {
+            if (args.length == 1) {
+                list.addAll(Arrays.asList("wand", "create", "edit", "toggle", "list", "delete"));
+            } else if (args.length == 2 && (args[0].equalsIgnoreCase("edit") || args[0].equalsIgnoreCase("toggle") || args[0].equalsIgnoreCase("delete"))) {
+                for (RegionManager.ProtectedRegion r : regionManager.getRegions()) {
+                    if (r.name.startsWith(args[1].toLowerCase())) list.add(r.name);
+                }
+            }
         } else if (cmd.equals("setrank")) {
             if (args.length == 1) addOnlinePlayers(list, args[0]);
             else if (args.length == 2) list.addAll(rankClan.getRankIds());
