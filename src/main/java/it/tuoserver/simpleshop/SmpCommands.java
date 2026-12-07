@@ -2,8 +2,10 @@ package it.tuoserver.simpleshop;
 
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.OfflinePlayer;
+import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -47,12 +49,23 @@ public class SmpCommands implements CommandExecutor, TabCompleter {
                 sendInfoHelp(sender, args);
                 return true;
 
+            case "opperms":
+                if (!(sender instanceof Player)) return true;
+                adminSmp.openOwnerPermissionsGui((Player) sender);
+                return true;
+
             case "shopconfig":
                 if (!(sender instanceof Player)) return true;
-                configMenu.openMainConfigMenu((Player) sender);
+                Player cfgPlayer = (Player) sender;
+                if (!adminSmp.hasAdminFeaturePermission(cfgPlayer, "gestisci-shop-prezzi")) {
+                    cfgPlayer.sendMessage(color("&cNon hai il permesso dall'Owner per aprire /shopconfig."));
+                    return true;
+                }
+                configMenu.openMainConfigMenu(cfgPlayer);
                 return true;
 
             case "zone":
+            case "orzone":
                 if (!(sender instanceof Player)) return true;
                 Player zp = (Player) sender;
                 if (!adminSmp.isOwner(zp)) {
@@ -60,29 +73,31 @@ public class SmpCommands implements CommandExecutor, TabCompleter {
                     return true;
                 }
 
+                boolean isOverrideCmd = cmd.equals("orzone");
+
                 if (label.equalsIgnoreCase("wand") || (args.length > 0 && args[0].equalsIgnoreCase("wand"))) {
                     regionManager.giveWand(zp);
                     return true;
                 }
 
                 if (args.length == 0 || args[0].equalsIgnoreCase("list") || args[0].equalsIgnoreCase("menu")) {
-                    regionManager.openRegionListGui(zp);
+                    regionManager.openRegionListGui(zp, isOverrideCmd);
                     return true;
                 }
 
                 String zSub = args[0].toLowerCase();
                 if (zSub.equals("create")) {
                     if (args.length < 2) {
-                        zp.sendMessage(color("&cUso: /zone create <nome>"));
+                        zp.sendMessage(color("&cUso: /" + cmd + " create <nome>"));
                         return true;
                     }
-                    regionManager.createRegionFromSelection(zp, args[1]);
+                    regionManager.createRegionFromSelection(zp, args[1], isOverrideCmd);
                     return true;
                 }
 
                 if (zSub.equals("edit")) {
                     if (args.length < 2) {
-                        zp.sendMessage(color("&cUso: /zone edit <nome>"));
+                        zp.sendMessage(color("&cUso: /" + cmd + " edit <nome>"));
                         return true;
                     }
                     regionManager.openRegionEditGui(zp, args[1]);
@@ -91,7 +106,7 @@ public class SmpCommands implements CommandExecutor, TabCompleter {
 
                 if (zSub.equals("toggle")) {
                     if (args.length < 2) {
-                        zp.sendMessage(color("&cUso: /zone toggle <nome>"));
+                        zp.sendMessage(color("&cUso: /" + cmd + " toggle <nome>"));
                         return true;
                     }
                     if (regionManager.toggleRegion(args[1])) {
@@ -106,7 +121,7 @@ public class SmpCommands implements CommandExecutor, TabCompleter {
 
                 if (zSub.equals("delete")) {
                     if (args.length < 2) {
-                        zp.sendMessage(color("&cUso: /zone delete <nome>"));
+                        zp.sendMessage(color("&cUso: /" + cmd + " delete <nome>"));
                         return true;
                     }
                     if (regionManager.deleteRegion(args[1])) {
@@ -117,12 +132,12 @@ public class SmpCommands implements CommandExecutor, TabCompleter {
                     return true;
                 }
 
-                zp.sendMessage(color("&6&lComandi Zone (Solo Owner): &e/wand &7| &e/zone create <nome> &7| &e/zone edit <nome> &7| &e/zone toggle <nome> &7| &e/zone list &7| &e/zone delete <nome>"));
+                zp.sendMessage(color("&6&lComandi /" + cmd + " (Solo Owner): &e/wand &7| &e/" + cmd + " create <nome> &7| &e/" + cmd + " edit <nome> &7| &e/" + cmd + " toggle <nome> &7| &e/" + cmd + " list &7| &e/" + cmd + " delete <nome>"));
                 return true;
 
             case "setrank":
-                if (!sender.hasPermission("simpleshop.admin")) {
-                    sender.sendMessage(color("&cSolo gli OP possono usare questo comando."));
+                if (sender instanceof Player && !adminSmp.hasAdminFeaturePermission((Player) sender, "gestisci-ranghi")) {
+                    sender.sendMessage(color("&cL'Owner non ti ha abilitato a gestire i ranghi."));
                     return true;
                 }
                 if (args.length < 2) {
@@ -144,8 +159,8 @@ public class SmpCommands implements CommandExecutor, TabCompleter {
                 return true;
 
             case "createrank":
-                if (!sender.hasPermission("simpleshop.admin")) {
-                    sender.sendMessage(color("&cSolo gli OP possono creare ranghi."));
+                if (sender instanceof Player && !adminSmp.hasAdminFeaturePermission((Player) sender, "gestisci-ranghi")) {
+                    sender.sendMessage(color("&cL'Owner non ti ha abilitato a creare ranghi."));
                     return true;
                 }
                 if (args.length < 3) {
@@ -169,8 +184,8 @@ public class SmpCommands implements CommandExecutor, TabCompleter {
 
             case "prefix":
             case "suffix":
-                if (!sender.hasPermission("simpleshop.admin")) {
-                    sender.sendMessage(color("&cSolo gli OP possono modificare prefissi e suffissi."));
+                if (sender instanceof Player && !adminSmp.hasAdminFeaturePermission((Player) sender, "gestisci-ranghi")) {
+                    sender.sendMessage(color("&cL'Owner non ti ha abilitato a modificare prefissi/suffissi."));
                     return true;
                 }
                 if (args.length < 2) {
@@ -388,7 +403,11 @@ public class SmpCommands implements CommandExecutor, TabCompleter {
                 return true;
 
             case "setspawn":
-                if (!(sender instanceof Player) || !sender.hasPermission("simpleshop.admin")) return true;
+                if (!(sender instanceof Player)) return true;
+                if (!adminSmp.hasAdminFeaturePermission((Player) sender, "gestisci-spawn-warp")) {
+                    sender.sendMessage(color("&cL'Owner non ti ha abilitato a impostare lo spawn."));
+                    return true;
+                }
                 adminSmp.setSpawn(((Player) sender).getLocation());
                 sender.sendMessage(color("&aSpawn del server impostato!"));
                 return true;
@@ -402,6 +421,75 @@ public class SmpCommands implements CommandExecutor, TabCompleter {
                     ((Player) sender).teleport(spawn);
                     sender.sendMessage(color("&aTeletrasportato allo spawn!"));
                 }
+                return true;
+
+            case "setwarp":
+                if (!(sender instanceof Player)) return true;
+                if (!adminSmp.hasAdminFeaturePermission((Player) sender, "gestisci-spawn-warp")) {
+                    sender.sendMessage(color("&cL'Owner non ti ha abilitato a creare warp."));
+                    return true;
+                }
+                if (args.length < 1) {
+                    sender.sendMessage(color("&cUso: /setwarp <nome>"));
+                    return true;
+                }
+                adminSmp.setWarp(args[0], ((Player) sender).getLocation());
+                sender.sendMessage(color("&aWarp &e" + args[0].toLowerCase() + " &aimpostato!"));
+                return true;
+
+            case "delwarp":
+                if (!(sender instanceof Player)) return true;
+                if (!adminSmp.hasAdminFeaturePermission((Player) sender, "gestisci-spawn-warp")) {
+                    sender.sendMessage(color("&cL'Owner non ti ha abilitato a eliminare warp."));
+                    return true;
+                }
+                if (args.length < 1) {
+                    sender.sendMessage(color("&cUso: /delwarp <nome>"));
+                    return true;
+                }
+                if (adminSmp.deleteWarp(args[0])) {
+                    sender.sendMessage(color("&aWarp &e" + args[0].toLowerCase() + " &aeliminato."));
+                } else {
+                    sender.sendMessage(color("&cWarp non trovato."));
+                }
+                return true;
+
+            case "warps":
+                sender.sendMessage(color("&6&lWarp disponibili: &e" + adminSmp.getWarpNames()));
+                return true;
+
+            case "warp":
+                if (!(sender instanceof Player)) return true;
+                Player wp = (Player) sender;
+                if (args.length < 1) {
+                    wp.sendMessage(color("&6&lWarp disponibili: &e" + adminSmp.getWarpNames() + " &7(Usa /warp <nome>)"));
+                    return true;
+                }
+                Location wLoc = adminSmp.getWarp(args[0]);
+                if (wLoc == null) {
+                    wp.sendMessage(color("&cWarp non trovato! Disponibili: &e" + adminSmp.getWarpNames()));
+                } else {
+                    wp.teleport(wLoc);
+                    wp.sendMessage(color("&aTeletrasportato al warp &e" + args[0].toLowerCase() + "&a!"));
+                }
+                return true;
+
+            case "back":
+                if (!(sender instanceof Player)) return true;
+                Player bp = (Player) sender;
+                Location lastLoc = adminSmp.getLastLocation(bp.getUniqueId());
+                if (lastLoc == null) {
+                    bp.sendMessage(color("&cNessuna posizione precedente salvata."));
+                } else {
+                    bp.teleport(lastLoc);
+                    bp.sendMessage(color("&aTornato alla tua posizione precedente!"));
+                }
+                return true;
+
+            case "homes":
+                if (!(sender instanceof Player)) return true;
+                Player hListP = (Player) sender;
+                hListP.sendMessage(color("&6&lLe tue case: &e" + adminSmp.getHomeNames(hListP.getUniqueId())));
                 return true;
 
             case "sethome":
@@ -474,53 +562,234 @@ public class SmpCommands implements CommandExecutor, TabCompleter {
                 adminSmp.getTpaRequester(((Player) sender).getUniqueId());
                 sender.sendMessage(color("&cRichiesta di teletrasporto rifiutata."));
                 return true;
+
+            case "ec":
+                if (!(sender instanceof Player)) return true;
+                Player ecPlayer = (Player) sender;
+                ecPlayer.openInventory(ecPlayer.getEnderChest());
+                return true;
+
+            case "craft":
+                if (!(sender instanceof Player)) return true;
+                ((Player) sender).openWorkbench(null, true);
+                return true;
+
+            case "trash":
+                if (!(sender instanceof Player)) return true;
+                ((Player) sender).openInventory(Bukkit.createInventory(null, 27, color("&8&lCestino (Chiudi per eliminare)")));
+                return true;
+
+            case "heal":
+                if (!(sender instanceof Player)) return true;
+                Player healSender = (Player) sender;
+                if (!adminSmp.hasAdminFeaturePermission(healSender, "moderazione")) {
+                    healSender.sendMessage(color("&cL'Owner non ti ha abilitato a usare /heal."));
+                    return true;
+                }
+                Player healTarget = args.length > 0 ? Bukkit.getPlayerExact(args[0]) : healSender;
+                if (healTarget == null) {
+                    healSender.sendMessage(color("&cGiocatore non online."));
+                    return true;
+                }
+                healTarget.setHealth(20.0);
+                healTarget.setFireTicks(0);
+                healSender.sendMessage(color("&aHai curato &e" + healTarget.getName() + "&a."));
+                return true;
+
+            case "feed":
+                if (!(sender instanceof Player)) return true;
+                Player feedSender = (Player) sender;
+                if (!adminSmp.hasAdminFeaturePermission(feedSender, "moderazione")) {
+                    feedSender.sendMessage(color("&cL'Owner non ti ha abilitato a usare /feed."));
+                    return true;
+                }
+                Player feedTarget = args.length > 0 ? Bukkit.getPlayerExact(args[0]) : feedSender;
+                if (feedTarget == null) {
+                    feedSender.sendMessage(color("&cGiocatore non online."));
+                    return true;
+                }
+                feedTarget.setFoodLevel(20);
+                feedTarget.setSaturation(20f);
+                feedSender.sendMessage(color("&aHai saziato &e" + feedTarget.getName() + "&a."));
+                return true;
+
+            case "gm":
+                if (!(sender instanceof Player)) return true;
+                Player gmSender = (Player) sender;
+                if (!adminSmp.hasAdminFeaturePermission(gmSender, "modalita-gioco")) {
+                    gmSender.sendMessage(color("&cL'Owner non ti ha abilitato a cambiare gamemode."));
+                    return true;
+                }
+                if (args.length < 1) {
+                    gmSender.sendMessage(color("&cUso: /gm <0|1|2|3|s|c|a|sp> [giocatore]"));
+                    return true;
+                }
+                GameMode mode = parseGameMode(args[0]);
+                if (mode == null) {
+                    gmSender.sendMessage(color("&cModalità non valida! Usa 0, 1, 2, 3 o s, c, a, sp."));
+                    return true;
+                }
+                Player gmTarget = args.length > 1 ? Bukkit.getPlayerExact(args[1]) : gmSender;
+                if (gmTarget == null) {
+                    gmSender.sendMessage(color("&cGiocatore non online."));
+                    return true;
+                }
+                gmTarget.setGameMode(mode);
+                gmSender.sendMessage(color("&aModalità di &e" + gmTarget.getName() + " &aimpostata su &e" + mode.name() + "&a."));
+                return true;
+
+            case "fly":
+                if (!(sender instanceof Player)) return true;
+                Player flySender = (Player) sender;
+                if (!adminSmp.hasAdminFeaturePermission(flySender, "modalita-gioco")) {
+                    flySender.sendMessage(color("&cL'Owner non ti ha abilitato a usare /fly."));
+                    return true;
+                }
+                Player flyTarget = args.length > 0 ? Bukkit.getPlayerExact(args[0]) : flySender;
+                if (flyTarget == null) {
+                    flySender.sendMessage(color("&cGiocatore non online."));
+                    return true;
+                }
+                boolean nextFly = !flyTarget.getAllowFlight();
+                flyTarget.setAllowFlight(nextFly);
+                flyTarget.setFlying(nextFly);
+                flySender.sendMessage(color("&aVolo per &e" + flyTarget.getName() + "&a: " + (nextFly ? "&aATTIVO" : "&cDISATTIVO")));
+                return true;
+
+            case "broadcast":
+                if (sender instanceof Player && !adminSmp.hasAdminFeaturePermission((Player) sender, "annunci-globali")) {
+                    sender.sendMessage(color("&cL'Owner non ti ha abilitato a inviare annunci."));
+                    return true;
+                }
+                if (args.length < 1) {
+                    sender.sendMessage(color("&cUso: /broadcast <messaggio>"));
+                    return true;
+                }
+                StringBuilder bcMsg = new StringBuilder();
+                for (String a : args) bcMsg.append(a).append(" ");
+                Bukkit.broadcastMessage(color("&4&l[ANNUNCIO] &f" + bcMsg.toString().trim()));
+                return true;
+
+            case "invsee":
+                if (!(sender instanceof Player)) return true;
+                Player invSender = (Player) sender;
+                if (!adminSmp.hasAdminFeaturePermission(invSender, "moderazione")) {
+                    invSender.sendMessage(color("&cL'Owner non ti ha abilitato a usare /invsee."));
+                    return true;
+                }
+                if (args.length < 1) {
+                    invSender.sendMessage(color("&cUso: /invsee <giocatore>"));
+                    return true;
+                }
+                Player invTarget = Bukkit.getPlayerExact(args[0]);
+                if (invTarget == null) {
+                    invSender.sendMessage(color("&cGiocatore non online."));
+                    return true;
+                }
+                invSender.openInventory(invTarget.getInventory());
+                return true;
+
+            case "mute":
+            case "unmute":
+                if (sender instanceof Player && !adminSmp.hasAdminFeaturePermission((Player) sender, "moderazione")) {
+                    sender.sendMessage(color("&cL'Owner non ti ha abilitato a mutare giocatori."));
+                    return true;
+                }
+                if (args.length < 1) {
+                    sender.sendMessage(color("&cUso: /" + cmd + " <giocatore>"));
+                    return true;
+                }
+                Player muteTarget = Bukkit.getPlayerExact(args[0]);
+                if (muteTarget == null) {
+                    sender.sendMessage(color("&cGiocatore non online."));
+                    return true;
+                }
+                boolean muteState = cmd.equals("mute");
+                adminSmp.setMuted(muteTarget.getUniqueId(), muteState);
+                sender.sendMessage(color(muteState
+                        ? "&cHai mutato &e" + muteTarget.getName() + "&c."
+                        : "&aHai smutato &e" + muteTarget.getName() + "&a."));
+                return true;
+
+            case "day":
+            case "sun":
+                if (!(sender instanceof Player)) return true;
+                Player wSender = (Player) sender;
+                if (!adminSmp.hasAdminFeaturePermission(wSender, "gestisci-mondo")) {
+                    wSender.sendMessage(color("&cL'Owner non ti ha abilitato a cambiare tempo/meteo."));
+                    return true;
+                }
+                World world = wSender.getWorld();
+                if (cmd.equals("day")) {
+                    world.setTime(1000L);
+                    wSender.sendMessage(color("&aOrario impostato su Giorno!"));
+                } else {
+                    world.setStorm(false);
+                    world.setThundering(false);
+                    wSender.sendMessage(color("&aMeteo impostato su Sereno!"));
+                }
+                return true;
         }
         return false;
+    }
+
+    private GameMode parseGameMode(String arg) {
+        switch (arg.toLowerCase()) {
+            case "0":
+            case "s":
+            case "survival":
+                return GameMode.SURVIVAL;
+            case "1":
+            case "c":
+            case "creative":
+                return GameMode.CREATIVE;
+            case "2":
+            case "a":
+            case "adventure":
+                return GameMode.ADVENTURE;
+            case "3":
+            case "sp":
+            case "spectator":
+                return GameMode.SPECTATOR;
+            default:
+                return null;
+        }
     }
 
     private void sendInfoHelp(CommandSender sender, String[] args) {
         String section = args.length > 0 ? args[0].toLowerCase() : "1";
 
         if (section.equals("admin")) {
-            sender.sendMessage(color("&4&l=== GUIDA COMANDI ADMIN / OWNER ==="));
-            sender.sendMessage(color("&e/wand &8| &e/zone <create|edit|toggle|list|delete> &8- &fProtegge spawn e zone (Solo Owner)."));
-            sender.sendMessage(color("&e/shopconfig &8- &fApre il menu config (Owner, Sconti Shop e Prezzi)."));
-            sender.sendMessage(color("&e/admin &8- &fApre il pannello admin (cura, TP, giorno, permessi OP)."));
-            sender.sendMessage(color("&e/setrank <player> <rango> &8- &fAssegna un rango a un giocatore."));
-            sender.sendMessage(color("&e/createrank <nome> <priorita> <prefisso> &8- &fCrea un nuovo rango."));
-            sender.sendMessage(color("&e/prefix <set|clear> <player> [testo] &8- &fImposta prefisso custom."));
-            sender.sendMessage(color("&e/suffix <set|clear> <player> [testo] &8- &fImposta suffisso custom."));
-            sender.sendMessage(color("&e/eco <give|take|set> <player> <importo> &8- &fGestisce i soldi."));
-            sender.sendMessage(color("&e/setspawn &8- &fImposta il punto di spawn del server."));
-            sender.sendMessage(color("&e/shopreload &8- &fRicarica tutte le configurazioni."));
+            sender.sendMessage(color("&4&l=== GUIDA COMANDI OWNER / ADMIN / STAFF ==="));
+            sender.sendMessage(color("&e/opperms &8- &fConfigura cosa possono fare OP e Admin (Solo Owner)."));
+            sender.sendMessage(color("&e/wand &8| &e/zone &8| &e/orzone &8- &fZone protette e zone override (Solo Owner)."));
+            sender.sendMessage(color("&e/shopconfig &8- &fMenu prezzi, sconti shop e lista Owner."));
+            sender.sendMessage(color("&e/admin &8- &fPannello admin rapido (cura, TP, giorno, permessi)."));
+            sender.sendMessage(color("&e/setrank &8| &e/createrank &8| &e/prefix &8| &e/suffix &8- &fGestione ranghi."));
+            sender.sendMessage(color("&e/setspawn &8| &e/setwarp &8| &e/delwarp &8- &fImposta spawn e warp."));
+            sender.sendMessage(color("&e/gm &8| &e/fly &8| &e/heal &8| &e/feed &8| &e/invsee &8| &e/mute &8| &e/bc &8- &fStrumenti staff."));
             return;
         }
 
         if (section.equals("2")) {
             sender.sendMessage(color("&6&l=== GUIDA COMANDI SMP (Pag. 2/2) ==="));
-            sender.sendMessage(color("&e/clan <create|invite|accept|leave|kick|info> &8- &fGestisci il tuo clan."));
-            sender.sendMessage(color("&e/cc <messaggio> &8- &fScrivi nella chat privata del tuo clan."));
-            sender.sendMessage(color("&e/sethome [nome] &8- &fSalva una casa nella tua posizione."));
-            sender.sendMessage(color("&e/home [nome] &8- &fTeletrasportati a una casa salvata."));
-            sender.sendMessage(color("&e/delhome [nome] &8- &fElimina una casa salvata."));
-            sender.sendMessage(color("&e/spawn &8- &fTorna allo spawn principale del server."));
-            sender.sendMessage(color("&e/tpa <giocatore> &8- &fChiedi di teletrasportarti da un giocatore."));
-            sender.sendMessage(color("&e/tpaccept &8| &e/tpdeny &8- &fAccetta o rifiuta una richiesta TPA."));
-            sender.sendMessage(color("&7Scrivi &e/info 1 &7per economia/shop" + (sender.hasPermission("simpleshop.admin") ? " o &e/info admin &7per i comandi staff." : ".")));
+            sender.sendMessage(color("&e/clan &8| &e/cc <msg> &8- &fCrea un clan e chatta con i membri."));
+            sender.sendMessage(color("&e/sethome &8| &e/home &8| &e/delhome &8| &e/homes &8- &fGestisci le tue case."));
+            sender.sendMessage(color("&e/spawn &8| &e/warp [nome] &8| &e/back &8- &fSpawn, warp e torna indietro."));
+            sender.sendMessage(color("&e/tpa <giocatore> &8| &e/tpaccept &8| &e/tpdeny &8- &fTeletrasporto tra giocatori."));
+            sender.sendMessage(color("&e/ec &8| &e/craft &8| &e/trash &8- &fEnder Chest, Banco da Lavoro e Cestino portatili."));
+            sender.sendMessage(color("&7Scrivi &e/info 1 &7per shop/kit o &e/info admin &7per i comandi staff."));
             return;
         }
 
         sender.sendMessage(color("&6&l=== GUIDA COMANDI SMP (Pag. 1/2) ==="));
         sender.sendMessage(color("&e/shop [cerca] &8- &fApre il negozio del server o cerca un oggetto."));
-        sender.sendMessage(color("&e/sell [hand|all] &8- &fVende gli oggetti in mano o tutto l'inventario."));
-        sender.sendMessage(color("&e/ah &8| &e/ah sell <prezzo> &8- &fApre la Casa d'Aste o mette in vendita."));
-        sender.sendMessage(color("&e/soldi [giocatore] &8- &fControlla il tuo saldo o quello di altri."));
-        sender.sendMessage(color("&e/paga <giocatore> <importo> &8- &fInvia soldi a un altro giocatore."));
-        sender.sendMessage(color("&e/kit [nome] &8- &fRiscatta il kit giornaliero del tuo rango."));
-        sender.sendMessage(color("&e/daily &8- &fRiscatta le ricompense giornaliere."));
-        sender.sendMessage(color("&e/stats [giocatore] &8- &fMostra uccisioni, morti e blocchi scavati."));
-        sender.sendMessage(color("&e/rules &8- &fMostra il regolamento del server."));
-        sender.sendMessage(color("&7Scrivi &e/info 2 &7per clan, case e teletrasporti" + (sender.hasPermission("simpleshop.admin") ? " o &e/info admin &7per i comandi staff." : ".")));
+        sender.sendMessage(color("&e/sell [hand|all] &8- &fVende gli oggetti in mano o nell'inventario."));
+        sender.sendMessage(color("&e/ah &8| &e/ah sell <prezzo> &8- &fCasa d'Aste tra giocatori."));
+        sender.sendMessage(color("&e/soldi [giocatore] &8| &e/paga <giocatore> <importo> &8- &fEconomia."));
+        sender.sendMessage(color("&e/kit [nome] &8| &e/daily &8- &fKit del tuo rango e ricompensa giornaliera."));
+        sender.sendMessage(color("&e/stats [giocatore] &8| &e/rules &8- &fStatistiche e regolamento."));
+        sender.sendMessage(color("&7Scrivi &e/info 2 &7per clan/warp/essentials o &e/info admin &7per comandi staff."));
     }
 
     @Override
@@ -529,9 +798,8 @@ public class SmpCommands implements CommandExecutor, TabCompleter {
         List<String> list = new ArrayList<>();
 
         if (cmd.equals("info") && args.length == 1) {
-            list.addAll(Arrays.asList("1", "2"));
-            if (sender.hasPermission("simpleshop.admin")) list.add("admin");
-        } else if (cmd.equals("zone") && sender instanceof Player && adminSmp.isOwner((Player) sender)) {
+            list.addAll(Arrays.asList("1", "2", "admin"));
+        } else if ((cmd.equals("zone") || cmd.equals("orzone")) && sender instanceof Player && adminSmp.isOwner((Player) sender)) {
             if (args.length == 1) {
                 list.addAll(Arrays.asList("wand", "create", "edit", "toggle", "list", "delete"));
             } else if (args.length == 2 && (args[0].equalsIgnoreCase("edit") || args[0].equalsIgnoreCase("toggle") || args[0].equalsIgnoreCase("delete"))) {
@@ -539,6 +807,13 @@ public class SmpCommands implements CommandExecutor, TabCompleter {
                     if (r.name.startsWith(args[1].toLowerCase())) list.add(r.name);
                 }
             }
+        } else if ((cmd.equals("warp") || cmd.equals("delwarp")) && args.length == 1) {
+            for (String w : adminSmp.getWarpNames()) {
+                if (w.startsWith(args[0].toLowerCase())) list.add(w);
+            }
+        } else if (cmd.equals("gm")) {
+            if (args.length == 1) list.addAll(Arrays.asList("survival", "creative", "adventure", "spectator"));
+            else if (args.length == 2) addOnlinePlayers(list, args[1]);
         } else if (cmd.equals("setrank")) {
             if (args.length == 1) addOnlinePlayers(list, args[0]);
             else if (args.length == 2) list.addAll(rankClan.getRankIds());
@@ -551,7 +826,8 @@ public class SmpCommands implements CommandExecutor, TabCompleter {
             list.addAll(kitDaily.getKitIds());
         } else if (cmd.equals("ah") && args.length == 1) {
             list.add("sell");
-        } else if ((cmd.equals("stats") || cmd.equals("tpa")) && args.length == 1) {
+        } else if ((cmd.equals("stats") || cmd.equals("tpa") || cmd.equals("heal") || cmd.equals("feed")
+                || cmd.equals("fly") || cmd.equals("invsee") || cmd.equals("mute") || cmd.equals("unmute")) && args.length == 1) {
             addOnlinePlayers(list, args[0]);
         }
         return list;
